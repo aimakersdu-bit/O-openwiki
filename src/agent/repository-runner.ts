@@ -358,6 +358,17 @@ export interface NativeRepositoryGenerationResult {
    * Whether the repository changed after planning, leaving a later update due.
    */
   sourceChanged?: true;
+
+  /**
+   * Machine-readable run summary for CLI print mode.
+   */
+  summary?: {
+    status: "noop" | "updated" | "partial";
+    mode: RepositoryRunMode;
+    pages_updated: number;
+    pages_deferred: number;
+    pages_deleted: number;
+  };
 }
 
 /**
@@ -375,7 +386,16 @@ export async function runNativeRepositoryGeneration(
   const begun = await beginNativeRepositoryRun(options);
   if (!("run" in begun)) {
     options.onEvent?.({ type: "repository_progress", stage: "noop" });
-    return { skipped: true };
+    return {
+      skipped: true,
+      summary: {
+        status: "noop",
+        mode: options.mode,
+        pages_updated: 0,
+        pages_deferred: 0,
+        pages_deleted: 0,
+      },
+    };
   }
 
   const { run, view } = begun;
@@ -420,9 +440,28 @@ export async function runNativeRepositoryGeneration(
       text: "Repository source changed while OpenWiki was running. The wiki was finalized without advancing its source checkpoint; run openwiki --update to reconcile the changes.\n",
     });
   }
+  const plannedPages = run.state.plan?.pages ?? [];
+  const pagesUpdated = plannedPages.filter(
+    ({ status }) => status === "complete",
+  ).length;
+  const pagesDeferred = skippedPageSnapshots.length;
+  const pagesDeleted = run.state.plan?.deletePages?.length ?? 0;
+  const summaryStatus =
+    pagesDeferred > 0
+      ? "partial"
+      : pagesUpdated === 0 && pagesDeleted === 0
+        ? "noop"
+        : "updated";
+  const summary = {
+    status: summaryStatus,
+    mode: options.mode,
+    pages_updated: pagesUpdated,
+    pages_deferred: pagesDeferred,
+    pages_deleted: pagesDeleted,
+  } as const;
   return result.sourceChanged
-    ? { skipped: false, sourceChanged: true }
-    : { skipped: false };
+    ? { skipped: false, sourceChanged: true, summary }
+    : { skipped: false, summary };
 }
 
 /**

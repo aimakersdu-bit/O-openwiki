@@ -1,10 +1,19 @@
 export type OpenWikiCommand = "chat" | "init" | "update";
 export type OpenWikiOutputMode = "local-wiki" | "repository";
 
+export type RepositoryRunSummary = {
+  status: "noop" | "updated" | "partial";
+  mode: OpenWikiCommand;
+  pages_updated: number;
+  pages_deferred: number;
+  pages_deleted: number;
+};
+
 export type OpenWikiRunResult = {
   command: OpenWikiCommand;
   model: string;
   skipped?: boolean;
+  runSummary?: RepositoryRunSummary;
 };
 
 /**

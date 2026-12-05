@@ -66,7 +66,9 @@ describe("code-brain claim paths", () => {
     "/openwiki/.claims/page.md",
     "/openwiki/.CLAIMS/page.md",
     "/openwiki/nested/.claims/page.md",
-  ])("excludes structural path %s", (page) => {
+    "/openwiki/knowledge/billing-rules.md",
+    "/openwiki/knowledge/ops/runbook.md",
+  ])("excludes structural or human-protected path %s", (page) => {
     expect(isGroundedWikiPage(page)).toBe(false);
     expect(() => normalizeWikiPagePath(page)).toThrow(ClaimSessionError);
   });

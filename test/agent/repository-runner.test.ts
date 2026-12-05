@@ -1496,3 +1496,41 @@ describe("LangSmith trace names", () => {
     );
   });
 });
+
+describe("OPENWIKI_RUN_SUMMARY", () => {
+  test("returns structured noop summary when preflight skips", async () => {
+    harness.noop = true;
+    const res = await runNativeRepositoryGeneration({
+      root: "/repo",
+      mode: "update",
+      modelId: "test-model",
+      model: {} as never,
+    });
+    expect(res.skipped).toBe(true);
+    expect(res.summary).toEqual({
+      status: "noop",
+      mode: "update",
+      pages_updated: 0,
+      pages_deferred: 0,
+      pages_deleted: 0,
+    });
+  });
+
+  test("returns structured updated summary with page counts after completion", async () => {
+    const res = await runNativeRepositoryGeneration({
+      root: "/repo",
+      mode: "update",
+      modelId: "test-model",
+      model: {} as never,
+      planningContext: "User and connector context",
+    });
+    expect(res.skipped).toBe(false);
+    expect(res.summary).toEqual({
+      status: "updated",
+      mode: "update",
+      pages_updated: 2,
+      pages_deferred: 0,
+      pages_deleted: 0,
+    });
+  });
+});

@@ -314,12 +314,17 @@ export async function runPrintCommand(
               )
             : command.userMessage;
 
-        await runOpenWikiAgent(
+        const agentResult = await runOpenWikiAgent(
           command.command,
           runtimeCwd,
           { ...runOptions, userMessage },
           telemetryContext,
         );
+        if (agentResult.runSummary) {
+          output.push(
+            `OPENWIKI_RUN_SUMMARY ${JSON.stringify(agentResult.runSummary)}\n`,
+          );
+        }
       },
     );
 

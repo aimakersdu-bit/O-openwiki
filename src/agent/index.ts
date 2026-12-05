@@ -246,6 +246,7 @@ export async function runOpenWikiAgent(
         command,
         model: config.modelId,
         ...(generation.skipped ? { skipped: true } : {}),
+        ...(generation.summary ? { runSummary: generation.summary } : {}),
       };
     } catch (error) {
       attachOpenRouterDebugInfo(error, debugFetchCapture.getLastFailure());

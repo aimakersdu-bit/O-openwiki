@@ -16,6 +16,11 @@ export const RESERVED_WIKI_FILES: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Human-owned static knowledge prefix protected from AI writes and deletions.
+ */
+export const PROTECTED_HUMAN_WIKI_PREFIX = "/openwiki/knowledge/";
+
+/**
  * Canonicalizes a virtual generated-page path.
  *
  * @param page - Agent-supplied page path.
@@ -104,6 +109,7 @@ export function isGroundedWikiPage(page: string): boolean {
   const segments = normalizedLower.split("/");
   return (
     normalized.startsWith("/openwiki/") &&
+    !normalizedLower.startsWith(PROTECTED_HUMAN_WIKI_PREFIX) &&
     normalized.endsWith(".md") &&
     !segments.includes(CLAIMS_DIRECTORY) &&
     !RESERVED_WIKI_FILES.has(basename)
