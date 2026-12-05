@@ -411,6 +411,10 @@
             <label for="quotaMaxPagesPerRun">单轮最多编译页数 (0=不限，剩余子页夜间细化)</label>
             <input type="number" id="quotaMaxPagesPerRun" min="0" step="1" placeholder="例如 0">
           </div>
+          <div class="form-group">
+            <label for="quotaDailyBaselineMigrationCap">重型无基线老仓每晚迁移上限 (0=不限，推荐 20)</label>
+            <input type="number" id="quotaDailyBaselineMigrationCap" min="0" step="1" placeholder="例如 20">
+          </div>
           <div class="form-group" style="display:flex; flex-direction:column; justify-content:center;">
             <label style="display:flex; align-items:center; gap:0.5rem; cursor:pointer; margin-top:0.5rem; font-weight:500;">
               <input type="checkbox" id="quotaAutoThrottleEnabled" checked style="width:16px; height:16px;">

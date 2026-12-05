@@ -93,7 +93,16 @@ type BuildPipeline struct {
 	preflightMu   sync.Mutex
 	preflightBusy map[string]bool
 
-	baselineQuota *BaselineMigrationQuota
+	baselineQuota     *BaselineMigrationQuota
+	onRepoWikiChanged func(repoID string)
+}
+
+// SetOnRepoWikiChanged registers a callback invoked when a repo's wiki content changes
+// (e.g. to notify Plan 3 multi-repo workspace sync / digest_dirty marking).
+func (p *BuildPipeline) SetOnRepoWikiChanged(fn func(repoID string)) {
+	p.mu.Lock()
+	p.onRepoWikiChanged = fn
+	p.mu.Unlock()
 }
 
 // NewBuildPipeline creates a new shared BuildPipeline instance.
@@ -639,6 +648,8 @@ func (p *BuildPipeline) ExecuteWithOptions(ctx context.Context, repo *db.Repo, o
 	finalStatus := "completed"
 	if !buildRes.Success {
 		finalStatus = "failed"
+	} else if buildRes.IsNoop {
+		finalStatus = "skipped"
 	}
 
 	fullLog := logBuf.String() + "\n" + buildRes.Log
@@ -658,8 +669,23 @@ func (p *BuildPipeline) ExecuteWithOptions(ctx context.Context, repo *db.Repo, o
 	}
 
 	_ = p.db.FinishBuildWithTokens(buildID, finalStatus, fullLog, buildRes.Error, promptTokens, completionTokens, totalTokens, 0, retries)
-	if isHeavyMigration && buildRes.BuildKind == "" {
-		buildRes.BuildKind = "migration"
+	buildKind := buildRes.BuildKind
+	if buildRes.IsNoop {
+		buildKind = "noop"
+	} else if isHeavyMigration && (buildKind == "" || buildKind == "incremental") {
+		buildKind = "migration"
+	} else if buildKind == "" {
+		buildKind = "incremental"
+	}
+	_ = p.db.UpdateBuildTelemetry(buildID, buildKind, buildRes.PagesUpdated, buildRes.PagesDeferred)
+
+	if buildRes.Success && (buildRes.PagesUpdated > 0 || mode == BuildModeKnowledgeOnly) {
+		p.mu.Lock()
+		cb := p.onRepoWikiChanged
+		p.mu.Unlock()
+		if cb != nil {
+			cb(repo.ID)
+		}
 	}
 
 	// Persist build log to disk_log file

@@ -603,11 +603,13 @@ func (b *Builder) BuildRepoWithModeCtx(ctx context.Context, buildID int64, repoI
 
 	// Step 0.5: Knowledge Ingestion (doc/knowledge + DB human_static -> openwiki/knowledge)
 	b.logStep(repoID, "=== Step 0.5: Knowledge Ingestion ===", &logBuf, onProgress...)
-	if ingested := b.ingestKnowledge(repoID, repoPath, &logBuf, onProgress...); ingested {
+	gitKnowledgeIngested := b.ingestKnowledge(repoID, repoPath, &logBuf, onProgress...)
+	if gitKnowledgeIngested {
 		b.logStep(repoID, "Knowledge documents linked to openwiki/knowledge/", &logBuf, onProgress...)
 	} else {
 		b.logStep(repoID, "No doc/knowledge directory found, skipping git knowledge ingestion", &logBuf, onProgress...)
 	}
+	dbKnowledgeCount := 0
 	b.mu.RLock()
 	matFn := b.humanStaticMaterializer
 	b.mu.RUnlock()
@@ -615,27 +617,53 @@ func (b *Builder) BuildRepoWithModeCtx(ctx context.Context, buildID int64, repoI
 		if count, mErr := matFn(repoID, wikiDir); mErr != nil {
 			b.logStep(repoID, fmt.Sprintf("WARNING: failed to materialize DB human_static pages: %v", mErr), &logBuf, onProgress...)
 		} else if count > 0 {
+			dbKnowledgeCount = count
 			b.logStep(repoID, fmt.Sprintf("Materialized %d DB human_static knowledge page(s) into openwiki/knowledge/", count), &logBuf, onProgress...)
 		}
 	}
+	knowledgeIngested := gitKnowledgeIngested || dbKnowledgeCount > 0
 
 	// Step 1: Run openwiki code --update --print --language <lang> (skip if init just ran or in knowledge-only mode)
 	if mode == BuildModeKnowledgeOnly {
+		result.BuildKind = "knowledge_only"
 		b.logStep(repoID, "Knowledge-only mode: skipping Step 1 openwiki code --update", &logBuf, onProgress...)
 	} else if ranInit {
+		tel := ParseV090BuildTelemetry(logBuf.String())
+		result.BuildKind = "init"
+		result.PagesUpdated = tel.PagesUpdated
+		result.PagesDeferred = tel.PagesDeferred
 		b.logStep(repoID, "=== Step 1: openwiki code --update skipped ===", &logBuf, onProgress...)
 		b.logStep(repoID, "openwiki init already generated fresh wiki, skipping redundant openwiki update", &logBuf, onProgress...)
 	} else {
 		b.logStep(repoID, fmt.Sprintf("=== Step 1: openwiki code --update --print --language %s ===", lang), &logBuf, onProgress...)
 		cmd := b.createOpenWikiCmdWithHome(buildID, taskHomeDir, repoPath, "code", "--update", "--print", "--language", lang)
-		if err := b.runCommandWithStreaming(ctx, cmd, repoID, &logBuf, onProgress...); err != nil {
-			result.Error = fmt.Sprintf("openwiki update failed: %v", err)
+		updateErr := b.runCommandWithStreaming(ctx, cmd, repoID, &logBuf, onProgress...)
+		if updateErr != nil {
+			result.Error = fmt.Sprintf("openwiki update failed: %v", updateErr)
 			b.logStep(repoID, "WARNING: "+result.Error+" (continuing with offline graph export & static site release to ensure custom knowledge docs are published)", &logBuf, onProgress...)
 		} else {
 			b.logStep(repoID, "openwiki update completed successfully", &logBuf, onProgress...)
 		}
 		if IsWikiEnrichmentPending(wikiDir) {
 			result.Partial = true
+		}
+		tel := ParseV090BuildTelemetry(logBuf.String())
+		result.PagesUpdated = tel.PagesUpdated
+		result.PagesDeferred = tel.PagesDeferred
+		if result.Partial || tel.PagesDeferred > 0 {
+			result.BuildKind = "enrichment"
+		} else {
+			result.BuildKind = "incremental"
+		}
+		if updateErr == nil && tel.IsNoop && !knowledgeIngested && b.IsStaticOutputComplete(repoID) {
+			head, _ := GitCurrentHead(repoPath)
+			result.GitHead = head
+			result.IsNoop = true
+			result.BuildKind = "noop"
+			result.Success = true
+			b.logStep(repoID, "v0.9.0 CLI reported noop and static output is complete; skipping redundant static export", &logBuf, onProgress...)
+			result.Log = logBuf.String()
+			return result
 		}
 	}
 

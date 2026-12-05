@@ -548,7 +548,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       const latest = builds[0];
       logModalMeta.innerHTML = `
-        <div><strong>构建状态:</strong> ${API.escapeHTML(latest.status || '-')}</div>
+        <div><strong>构建状态:</strong> ${API.escapeHTML(latest.status || '-')} | <strong>类型:</strong> ${API.escapeHTML(latest.build_kind || 'incremental')} | <strong>增量页数:</strong> ${latest.pages_updated ?? 0} 更新 / ${latest.pages_deferred ?? 0} 延迟</div>
         <div><strong>Git Commit HEAD:</strong> ${API.escapeHTML(latest.git_head || '无')}</div>
         <div><strong>开始时间:</strong> ${API.formatDate(latest.started_at)}</div>
         <div><strong>完成时间:</strong> ${API.formatDate(latest.finished_at)}</div>
@@ -1896,6 +1896,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (softBudgetEl) softBudgetEl.value = q.run_soft_budget_sec ?? 0;
       const maxPagesEl = document.getElementById('quotaMaxPagesPerRun');
       if (maxPagesEl) maxPagesEl.value = q.max_pages_per_run ?? 0;
+      const migrationCapEl = document.getElementById('quotaDailyBaselineMigrationCap');
+      if (migrationCapEl) migrationCapEl.value = q.daily_baseline_migration_cap ?? 20;
       const skeletonFirstEl = document.getElementById('quotaSkeletonFirst');
       if (skeletonFirstEl) skeletonFirstEl.checked = (q.skeleton_first !== false);
       const autoThrottleEl = document.getElementById('quotaAutoThrottleEnabled');
@@ -1957,6 +1959,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (softBudgetEl && softBudgetEl.value !== '') payload.run_soft_budget_sec = Number(softBudgetEl.value);
         const maxPagesEl = document.getElementById('quotaMaxPagesPerRun');
         if (maxPagesEl && maxPagesEl.value !== '') payload.max_pages_per_run = Number(maxPagesEl.value);
+        const migrationCapEl = document.getElementById('quotaDailyBaselineMigrationCap');
+        if (migrationCapEl && migrationCapEl.value !== '') payload.daily_baseline_migration_cap = Number(migrationCapEl.value);
         const skeletonFirstEl = document.getElementById('quotaSkeletonFirst');
         if (skeletonFirstEl) payload.skeleton_first = skeletonFirstEl.checked;
         if (autoThrottleEl) {
