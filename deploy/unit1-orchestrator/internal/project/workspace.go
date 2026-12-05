@@ -45,6 +45,17 @@ func NewWorkspaceManager(baseProjectsDir string) *WorkspaceManager {
 	}
 }
 
+// WorkspaceDir returns the canonical directory path for a project workspace.
+func (m *WorkspaceManager) WorkspaceDir(project *db.Project) string {
+	if project != nil && strings.TrimSpace(project.LocalPath) != "" {
+		return project.LocalPath
+	}
+	if project != nil && strings.TrimSpace(project.ID) != "" {
+		return filepath.Join(m.BaseProjectsDir, project.ID)
+	}
+	return m.BaseProjectsDir
+}
+
 // sanitizeAlias normalizes a repo alias so it is safe to use as a single filesystem path
 // segment. Repo IDs often use gitlab group/project notation (e.g. "aimakersdu-bit/health")
 // which would create a nested directory instead of a flat symlink. Path separators and other
@@ -232,11 +243,37 @@ func (m *WorkspaceManager) CheckWorkspaceHealth(project *db.Project, repos []db.
 	}
 
 	for _, r := range repos {
+		if strings.EqualFold(strings.TrimSpace(r.Role), "ignore") {
+			continue
+		}
 		alias := r.AliasName
 		if alias == "" {
 			alias = r.ID
 		}
 		alias = sanitizeAlias(alias)
+		if strings.EqualFold(strings.TrimSpace(project.WorkspaceMode), "digest") {
+			digestOpenwiki := filepath.Join(wsDir, "members", alias, "openwiki")
+			status := "ok"
+			if info, err := os.Stat(digestOpenwiki); err != nil || !info.IsDir() {
+				status = "missing_digest"
+			}
+			if status == "ok" {
+				preview.HealthyCount++
+			} else {
+				preview.BrokenCount++
+			}
+			preview.Items = append(preview.Items, RepoLinkItem{
+				RepoID:      r.ID,
+				RepoName:    r.Name,
+				AliasName:   alias,
+				LogicalPath: digestOpenwiki,
+				TargetLink:  r.LocalPath,
+				Status:      status,
+				SizeBytes:   r.SizeBytes,
+				SizeMB:      float64(r.SizeBytes) / (1024 * 1024),
+			})
+			continue
+		}
 		logicalPath := filepath.Join(wsDir, alias)
 		status := "ok"
 		targetLink := r.LocalPath
