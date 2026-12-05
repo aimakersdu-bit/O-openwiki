@@ -409,6 +409,32 @@ func (db *DB) migrate() error {
 			updated_at        DATETIME     DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
 			UNIQUE KEY uk_repo_custom_page (repo_id, doc_path)
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+		`CREATE TABLE IF NOT EXISTS project_custom_docs (
+			id                INT AUTO_INCREMENT PRIMARY KEY,
+			project_id        VARCHAR(191) NOT NULL,
+			doc_path          VARCHAR(191) NOT NULL,
+			title             VARCHAR(255) NOT NULL DEFAULT '',
+			content           MEDIUMTEXT   NOT NULL,
+			owner             VARCHAR(128) NOT NULL DEFAULT '',
+			reviewed_at       DATETIME     NULL,
+			review_cycle_days INT          NOT NULL DEFAULT 90,
+			updated_by        VARCHAR(128) NOT NULL DEFAULT '',
+			created_at        DATETIME     DEFAULT CURRENT_TIMESTAMP,
+			updated_at        DATETIME     DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+			UNIQUE KEY uk_project_doc (project_id, doc_path)
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+		`CREATE TABLE IF NOT EXISTS mcp_tokens (
+			id                 INT AUTO_INCREMENT PRIMARY KEY,
+			token_hash         VARCHAR(64)  NOT NULL UNIQUE,
+			token_prefix       VARCHAR(16)  NOT NULL DEFAULT '',
+			name               VARCHAR(128) NOT NULL DEFAULT '',
+			user_id            VARCHAR(128) NOT NULL,
+			role               VARCHAR(64)  NOT NULL DEFAULT 'viewer',
+			authorized_domains TEXT         NOT NULL,
+			revoked_at         DATETIME     NULL,
+			expires_at         DATETIME     NULL,
+			created_at         DATETIME     DEFAULT CURRENT_TIMESTAMP
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 	}
 
 	for _, t := range tables {
@@ -432,6 +458,13 @@ func (db *DB) migrate() error {
 		`ALTER TABLE projects ADD COLUMN business_domain VARCHAR(255) NOT NULL DEFAULT ''`,
 		`ALTER TABLE projects ADD COLUMN architecture_md MEDIUMTEXT`,
 		`ALTER TABLE projects ADD COLUMN tri_code VARCHAR(255) NOT NULL DEFAULT ''`,
+		`ALTER TABLE projects ADD COLUMN workspace_mode VARCHAR(32) NOT NULL DEFAULT ''`,
+		`ALTER TABLE projects ADD COLUMN visibility VARCHAR(32) NOT NULL DEFAULT 'public'`,
+		`ALTER TABLE projects ADD COLUMN knowledge_git_url VARCHAR(512) NOT NULL DEFAULT ''`,
+		`ALTER TABLE projects ADD COLUMN knowledge_branch VARCHAR(128) NOT NULL DEFAULT 'main'`,
+		`ALTER TABLE projects ADD COLUMN custom_prompt MEDIUMTEXT NULL`,
+		`ALTER TABLE projects ADD COLUMN last_digest_hash VARCHAR(64) NOT NULL DEFAULT ''`,
+		`ALTER TABLE projects ADD COLUMN digest_dirty TINYINT(1) NOT NULL DEFAULT 0`,
 		`ALTER TABLE builds ADD COLUMN rate_limited_retries INT DEFAULT 0`,
 		`ALTER TABLE builds ADD COLUMN prompt_tokens BIGINT DEFAULT 0`,
 		`ALTER TABLE builds ADD COLUMN completion_tokens BIGINT DEFAULT 0`,
@@ -1240,16 +1273,41 @@ func ListUserProjectQASessions(projectID, userID string, limit int) ([]QASession
 
 // Project represents a multi-repo project workspace.
 type Project struct {
-	ID             string `json:"id"`
-	Name           string `json:"name"`
-	TriCode        string `json:"tri_code"`
-	Description    string `json:"description"`
-	BusinessDomain string `json:"business_domain"`
-	ArchitectureMD string `json:"architecture_md"`
-	LocalPath      string `json:"local_path"`
-	Status         string `json:"status"`
-	CreatedAt      string `json:"created_at"`
-	UpdatedAt      string `json:"updated_at"`
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	TriCode         string `json:"tri_code"`
+	Description     string `json:"description"`
+	BusinessDomain  string `json:"business_domain"`
+	ArchitectureMD  string `json:"architecture_md"`
+	LocalPath       string `json:"local_path"`
+	Status          string `json:"status"`
+	WorkspaceMode   string `json:"workspace_mode"`
+	Visibility      string `json:"visibility"`
+	KnowledgeGitURL string `json:"knowledge_git_url"`
+	KnowledgeBranch string `json:"knowledge_branch"`
+	CustomPrompt    string `json:"custom_prompt"`
+	LastDigestHash  string `json:"last_digest_hash"`
+	DigestDirty     bool   `json:"digest_dirty"`
+	CreatedAt       string `json:"created_at"`
+	UpdatedAt       string `json:"updated_at"`
+}
+
+const projectSelectColumns = `id, name, COALESCE(tri_code,''), COALESCE(description,''), COALESCE(business_domain,''), COALESCE(architecture_md,''), local_path, status, COALESCE(workspace_mode,''), COALESCE(visibility,'public'), COALESCE(knowledge_git_url,''), COALESCE(knowledge_branch,'main'), COALESCE(custom_prompt,''), COALESCE(last_digest_hash,''), COALESCE(digest_dirty,0), created_at, updated_at`
+
+func scanProjectRow(scanner interface{ Scan(...any) error }) (Project, error) {
+	var p Project
+	var dirty int
+	err := scanner.Scan(&p.ID, &p.Name, &p.TriCode, &p.Description, &p.BusinessDomain, &p.ArchitectureMD, &p.LocalPath, &p.Status,
+		&p.WorkspaceMode, &p.Visibility, &p.KnowledgeGitURL, &p.KnowledgeBranch, &p.CustomPrompt, &p.LastDigestHash, &dirty,
+		&p.CreatedAt, &p.UpdatedAt)
+	p.DigestDirty = dirty != 0
+	if p.Visibility == "" {
+		p.Visibility = "public"
+	}
+	if p.KnowledgeBranch == "" {
+		p.KnowledgeBranch = "main"
+	}
+	return p, err
 }
 
 // ProjectRepo represents a repo mapping inside a project.
@@ -1270,7 +1328,7 @@ type RepoWithAlias struct {
 
 // ListProjects returns all registered projects.
 func (db *DB) ListProjects() ([]Project, error) {
-	rows, err := db.conn.Query(`SELECT id, name, COALESCE(tri_code,''), COALESCE(description,''), COALESCE(business_domain,''), COALESCE(architecture_md,''), local_path, status, created_at, updated_at FROM projects ORDER BY name`)
+	rows, err := db.conn.Query(`SELECT ` + projectSelectColumns + ` FROM projects ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -1278,8 +1336,8 @@ func (db *DB) ListProjects() ([]Project, error) {
 
 	var projects []Project
 	for rows.Next() {
-		var p Project
-		if err := rows.Scan(&p.ID, &p.Name, &p.TriCode, &p.Description, &p.BusinessDomain, &p.ArchitectureMD, &p.LocalPath, &p.Status, &p.CreatedAt, &p.UpdatedAt); err != nil {
+		p, err := scanProjectRow(rows)
+		if err != nil {
 			return nil, err
 		}
 		projects = append(projects, p)
@@ -1289,13 +1347,14 @@ func (db *DB) ListProjects() ([]Project, error) {
 
 // GetProject returns a single project by ID.
 func (db *DB) GetProject(id string) (*Project, error) {
-	p := &Project{}
-	err := db.conn.QueryRow(`SELECT id, name, COALESCE(tri_code,''), COALESCE(description,''), COALESCE(business_domain,''), COALESCE(architecture_md,''), local_path, status, created_at, updated_at FROM projects WHERE id = ?`, id).
-		Scan(&p.ID, &p.Name, &p.TriCode, &p.Description, &p.BusinessDomain, &p.ArchitectureMD, &p.LocalPath, &p.Status, &p.CreatedAt, &p.UpdatedAt)
+	p, err := scanProjectRow(db.conn.QueryRow(`SELECT `+projectSelectColumns+` FROM projects WHERE id = ?`, id))
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
-	return p, err
+	if err != nil {
+		return nil, err
+	}
+	return &p, nil
 }
 
 // GetProjectByNameOrID resolves a microservice project by ID, tri_code (three-letter code),
@@ -1310,20 +1369,18 @@ func (db *DB) GetProjectByNameOrID(identifier string) (*Project, error) {
 		sql string
 		arg string
 	}{
-		{`SELECT id, name, COALESCE(tri_code,''), COALESCE(description,''), COALESCE(business_domain,''), COALESCE(architecture_md,''), local_path, status, created_at, updated_at FROM projects WHERE id = ? LIMIT 1`, ident},
-		{`SELECT id, name, COALESCE(tri_code,''), COALESCE(description,''), COALESCE(business_domain,''), COALESCE(architecture_md,''), local_path, status, created_at, updated_at FROM projects WHERE LOWER(id) = LOWER(?) LIMIT 1`, ident},
-		{`SELECT id, name, COALESCE(tri_code,''), COALESCE(description,''), COALESCE(business_domain,''), COALESCE(architecture_md,''), local_path, status, created_at, updated_at FROM projects WHERE UPPER(tri_code) = UPPER(?) AND tri_code != '' LIMIT 1`, ident},
-		{`SELECT id, name, COALESCE(tri_code,''), COALESCE(description,''), COALESCE(business_domain,''), COALESCE(architecture_md,''), local_path, status, created_at, updated_at FROM projects WHERE LOWER(id) = LOWER(?) LIMIT 1`, "proj-" + ident},
-		{`SELECT id, name, COALESCE(tri_code,''), COALESCE(description,''), COALESCE(business_domain,''), COALESCE(architecture_md,''), local_path, status, created_at, updated_at FROM projects WHERE LOWER(name) = LOWER(?) LIMIT 1`, ident},
-		{`SELECT id, name, COALESCE(tri_code,''), COALESCE(description,''), COALESCE(business_domain,''), COALESCE(architecture_md,''), local_path, status, created_at, updated_at FROM projects WHERE business_domain = ? ORDER BY updated_at DESC LIMIT 1`, ident},
+		{`SELECT ` + projectSelectColumns + ` FROM projects WHERE id = ? LIMIT 1`, ident},
+		{`SELECT ` + projectSelectColumns + ` FROM projects WHERE LOWER(id) = LOWER(?) LIMIT 1`, ident},
+		{`SELECT ` + projectSelectColumns + ` FROM projects WHERE UPPER(tri_code) = UPPER(?) AND tri_code != '' LIMIT 1`, ident},
+		{`SELECT ` + projectSelectColumns + ` FROM projects WHERE LOWER(id) = LOWER(?) LIMIT 1`, "proj-" + ident},
+		{`SELECT ` + projectSelectColumns + ` FROM projects WHERE LOWER(name) = LOWER(?) LIMIT 1`, ident},
+		{`SELECT ` + projectSelectColumns + ` FROM projects WHERE business_domain = ? ORDER BY updated_at DESC LIMIT 1`, ident},
 	}
 
 	for _, q := range queries {
-		p := &Project{}
-		err := db.conn.QueryRow(q.sql, q.arg).
-			Scan(&p.ID, &p.Name, &p.TriCode, &p.Description, &p.BusinessDomain, &p.ArchitectureMD, &p.LocalPath, &p.Status, &p.CreatedAt, &p.UpdatedAt)
+		p, err := scanProjectRow(db.conn.QueryRow(q.sql, q.arg))
 		if err == nil {
-			return p, nil
+			return &p, nil
 		}
 		if err != sql.ErrNoRows {
 			return nil, err
@@ -1363,16 +1420,32 @@ func (db *DB) GetProjectIDsByRepoIDs(repoIDs []string) ([]string, error) {
 
 // CreateProject inserts a new project.
 func (db *DB) CreateProject(p *Project) error {
-	_, err := db.conn.Exec(`INSERT INTO projects (id, name, tri_code, description, business_domain, architecture_md, local_path, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		p.ID, p.Name, p.TriCode, p.Description, p.BusinessDomain, p.ArchitectureMD, p.LocalPath, p.Status)
+	vis := p.Visibility
+	if vis == "" {
+		vis = "public"
+	}
+	kb := p.KnowledgeBranch
+	if kb == "" {
+		kb = "main"
+	}
+	_, err := db.conn.Exec(`INSERT INTO projects (id, name, tri_code, description, business_domain, architecture_md, local_path, status, workspace_mode, visibility, knowledge_git_url, knowledge_branch, custom_prompt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		p.ID, p.Name, p.TriCode, p.Description, p.BusinessDomain, p.ArchitectureMD, p.LocalPath, p.Status, p.WorkspaceMode, vis, p.KnowledgeGitURL, kb, p.CustomPrompt)
 	return err
 }
 
 // UpdateProject updates project fields and updated_at timestamp.
 func (db *DB) UpdateProject(p *Project) error {
 	timeStr := time.Now().Local().Format("2006-01-02 15:04:05")
-	_, err := db.conn.Exec(`UPDATE projects SET name = ?, tri_code = ?, description = ?, business_domain = ?, architecture_md = ?, local_path = ?, status = ?, updated_at = ? WHERE id = ?`,
-		p.Name, p.TriCode, p.Description, p.BusinessDomain, p.ArchitectureMD, p.LocalPath, p.Status, timeStr, p.ID)
+	vis := p.Visibility
+	if vis == "" {
+		vis = "public"
+	}
+	kb := p.KnowledgeBranch
+	if kb == "" {
+		kb = "main"
+	}
+	_, err := db.conn.Exec(`UPDATE projects SET name = ?, tri_code = ?, description = ?, business_domain = ?, architecture_md = ?, local_path = ?, status = ?, workspace_mode = ?, visibility = ?, knowledge_git_url = ?, knowledge_branch = ?, custom_prompt = ?, updated_at = ? WHERE id = ?`,
+		p.Name, p.TriCode, p.Description, p.BusinessDomain, p.ArchitectureMD, p.LocalPath, p.Status, p.WorkspaceMode, vis, p.KnowledgeGitURL, kb, p.CustomPrompt, timeStr, p.ID)
 	return err
 }
 
@@ -1388,6 +1461,9 @@ func (db *DB) DeleteProject(id string) error {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM project_qa_sessions WHERE project_id = ?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM project_custom_docs WHERE project_id = ?`, id); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM projects WHERE id = ?`, id); err != nil {

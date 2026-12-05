@@ -76,16 +76,51 @@ CREATE TABLE IF NOT EXISTS qa_sessions (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS projects (
-    id              VARCHAR(255) PRIMARY KEY,
-    name            VARCHAR(255) NOT NULL,
-    tri_code        VARCHAR(255) NOT NULL DEFAULT '',
-    description     TEXT,
-    business_domain VARCHAR(255) NOT NULL DEFAULT '',
-    architecture_md MEDIUMTEXT,
-    local_path      VARCHAR(512) NOT NULL,
-    status          VARCHAR(255) NOT NULL DEFAULT 'active',
-    created_at      DATETIME DEFAULT CURRENT_TIMESTAMP,
-    updated_at      DATETIME DEFAULT CURRENT_TIMESTAMP
+    id                VARCHAR(255) PRIMARY KEY,
+    name              VARCHAR(255) NOT NULL,
+    tri_code          VARCHAR(255) NOT NULL DEFAULT '',
+    description       TEXT,
+    business_domain   VARCHAR(255) NOT NULL DEFAULT '',
+    architecture_md   MEDIUMTEXT,
+    local_path        VARCHAR(512) NOT NULL,
+    status            VARCHAR(255) NOT NULL DEFAULT 'active',
+    workspace_mode    VARCHAR(32)  NOT NULL DEFAULT '',
+    visibility        VARCHAR(32)  NOT NULL DEFAULT 'public',
+    knowledge_git_url VARCHAR(512) NOT NULL DEFAULT '',
+    knowledge_branch  VARCHAR(128) NOT NULL DEFAULT 'main',
+    custom_prompt     MEDIUMTEXT   NULL,
+    last_digest_hash  VARCHAR(64)  NOT NULL DEFAULT '',
+    digest_dirty      TINYINT(1)   NOT NULL DEFAULT 0,
+    created_at        DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at        DATETIME DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS project_custom_docs (
+    id                INT AUTO_INCREMENT PRIMARY KEY,
+    project_id        VARCHAR(191) NOT NULL,
+    doc_path          VARCHAR(191) NOT NULL,
+    title             VARCHAR(255) NOT NULL DEFAULT '',
+    content           MEDIUMTEXT   NOT NULL,
+    owner             VARCHAR(128) NOT NULL DEFAULT '',
+    reviewed_at       DATETIME     NULL,
+    review_cycle_days INT          NOT NULL DEFAULT 90,
+    updated_by        VARCHAR(128) NOT NULL DEFAULT '',
+    created_at        DATETIME     DEFAULT CURRENT_TIMESTAMP,
+    updated_at        DATETIME     DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uk_project_doc (project_id, doc_path)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS mcp_tokens (
+    id                 INT AUTO_INCREMENT PRIMARY KEY,
+    token_hash         VARCHAR(64)  NOT NULL UNIQUE,
+    token_prefix       VARCHAR(16)  NOT NULL DEFAULT '',
+    name               VARCHAR(128) NOT NULL DEFAULT '',
+    user_id            VARCHAR(128) NOT NULL,
+    role               VARCHAR(64)  NOT NULL DEFAULT 'viewer',
+    authorized_domains TEXT         NOT NULL,
+    revoked_at         DATETIME     NULL,
+    expires_at         DATETIME     NULL,
+    created_at         DATETIME     DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS project_repos (
