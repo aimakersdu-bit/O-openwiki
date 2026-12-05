@@ -76,6 +76,28 @@ func (s *Server) handleBuildTrigger(w http.ResponseWriter, r *http.Request) {
 	s.proxyToOrchestrator(w, r, "POST", "/api/build/trigger")
 }
 
+// handleRepoCustomWikiProxy enforces Portal session & role checks and forwards custom wiki APIs
+// (instructions, custom-pages, generate, review) with HMAC identity headers to Orchestrator.
+func (s *Server) handleRepoCustomWikiProxy(w http.ResponseWriter, r *http.Request) {
+	session, err := auth.GetSessionFromRequest(r)
+	if err != nil || session == nil {
+		http.Error(w, `{"error":"Unauthorized"}`, http.StatusUnauthorized)
+		return
+	}
+	if !canManageProjects(session.Role) {
+		http.Error(w, `{"error":"Forbidden: Group Leader or Administrator privileges required"}`, http.StatusForbidden)
+		return
+	}
+	target := r.URL.Path
+	if r.URL.RawQuery != "" {
+		target += "?" + r.URL.RawQuery
+	}
+	if r.Method != http.MethodGet {
+		s.RecordAudit(r, "repo.custom_wiki."+r.Method, r.URL.Query().Get("repo_id"), nil)
+	}
+	s.proxyToOrchestrator(w, r, r.Method, target)
+}
+
 func (s *Server) listRepos(w http.ResponseWriter, r *http.Request) {
 	resp, err := s.httpClient.Get(s.config.OrchestratorURL + "/api/repos")
 	if err != nil {

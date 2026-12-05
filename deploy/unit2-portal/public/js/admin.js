@@ -468,6 +468,9 @@ document.addEventListener('DOMContentLoaded', async () => {
               <button class="btn btn-outline btn-sm view-log-btn" data-id="${repo.id}" style="white-space:nowrap;">
                 📋 日志
               </button>
+              <button class="btn btn-outline btn-sm custom-wiki-btn" data-id="${repo.id}" style="white-space:nowrap;">
+                🎨 自定义 Wiki
+              </button>
               <button class="btn btn-secondary btn-sm edit-repo-btn" data-id="${repo.id}" style="white-space:nowrap;">
                 ✏️ 编辑
               </button>
@@ -596,6 +599,16 @@ document.addEventListener('DOMContentLoaded', async () => {
       btn.addEventListener('click', (e) => {
         const repoId = e.currentTarget.getAttribute('data-id');
         openBuildLogModal(repoId, repoId);
+      });
+    });
+
+    // Attach custom wiki listeners
+    document.querySelectorAll('.custom-wiki-btn').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        const repoId = e.currentTarget.getAttribute('data-id');
+        if (typeof openCustomWikiModal === 'function') {
+          openCustomWikiModal(repoId);
+        }
       });
     });
 
@@ -2671,6 +2684,214 @@ document.addEventListener('DOMContentLoaded', async () => {
         loadDomains();
       } catch (err) {
         showDomainAlert('操作失败: ' + err.message, 'error');
+      }
+    });
+  }
+
+  // Qoder-style Per-Repo Custom Wiki Modal
+  let currentCustomWikiRepoId = '';
+  const customWikiModal = document.getElementById('customWikiModal');
+  const customWikiAlert = document.getElementById('customWikiAlert');
+
+  function showCustomWikiAlert(msg, type = 'success') {
+    if (!customWikiAlert) return;
+    customWikiAlert.textContent = msg;
+    customWikiAlert.className = `alert alert-${type}`;
+    customWikiAlert.style.display = 'block';
+    setTimeout(() => { customWikiAlert.style.display = 'none'; }, 5000);
+  }
+
+  function switchCustomWikiTab(tabName) {
+    document.querySelectorAll('.cw-tab-btn').forEach(b => {
+      const active = b.getAttribute('data-tab') === tabName;
+      b.classList.toggle('btn-primary', active);
+      b.classList.toggle('btn-secondary', !active);
+    });
+    const map = {
+      instructions: document.getElementById('cwTabInstructions'),
+      ai_dynamic: document.getElementById('cwTabAiDynamic'),
+      human_static: document.getElementById('cwTabHumanStatic')
+    };
+    Object.entries(map).forEach(([k, el]) => {
+      if (el) el.style.display = k === tabName ? 'block' : 'none';
+    });
+  }
+
+  document.querySelectorAll('.cw-tab-btn').forEach(b => {
+    b.addEventListener('click', () => switchCustomWikiTab(b.getAttribute('data-tab')));
+  });
+  const closeCwBtn = document.getElementById('closeCustomWikiModalBtn');
+  if (closeCwBtn) {
+    closeCwBtn.addEventListener('click', () => {
+      if (customWikiModal) customWikiModal.style.display = 'none';
+    });
+  }
+
+  async function renderCustomWikiPages(repoId) {
+    const pages = await API.listRepoCustomPages(repoId);
+    const aiList = document.getElementById('cwAiPagesList');
+    const humanList = document.getElementById('cwHumanPagesList');
+    const aiPages = pages.filter(p => p.kind !== 'human_static');
+    const humanPages = pages.filter(p => p.kind === 'human_static');
+
+    if (aiList) {
+      aiList.innerHTML = aiPages.length === 0
+        ? '<p style="color:var(--text-secondary);">暂无自定义 AI 专题页</p>'
+        : aiPages.map(p => `
+          <div style="display:flex; justify-content:space-between; align-items:center; padding:0.5rem 0.75rem; border:1px solid var(--border-color); border-radius:6px; margin-bottom:0.5rem;">
+            <div>
+              <strong>${API.escapeHTML(p.title)}</strong> <code>${API.escapeHTML(p.doc_path)}</code>
+              <div style="font-size:0.8rem; color:var(--text-secondary);">最近生成: ${p.last_generated_at ? API.formatDate(p.last_generated_at) : '未生成'}</div>
+            </div>
+            <div style="display:flex; gap:0.4rem;">
+              <button type="button" class="btn btn-primary btn-sm cw-gen-btn" data-id="${p.id}">⚡ 立即生成此页</button>
+              <button type="button" class="btn btn-secondary btn-sm cw-del-btn" data-id="${p.id}">🗑️</button>
+            </div>
+          </div>
+        `).join('');
+    }
+
+    if (humanList) {
+      const nowMs = Date.now();
+      humanList.innerHTML = humanPages.length === 0
+        ? '<p style="color:var(--text-secondary);">暂无人工静态知识页</p>'
+        : humanPages.map(p => {
+          const cycleDays = p.review_cycle_days || 90;
+          const revMs = p.reviewed_at ? Date.parse(p.reviewed_at.replace(' ', 'T')) : 0;
+          const overdue = !revMs || ((nowMs - revMs) / 86400000) > cycleDays;
+          const badge = overdue
+            ? '<span style="color:#f59e0b; font-weight:600;">⚠️ 待复核</span>'
+            : '<span style="color:#10b981;">✅ 正常</span>';
+          return `
+            <div style="display:flex; justify-content:space-between; align-items:center; padding:0.5rem 0.75rem; border:1px solid var(--border-color); border-radius:6px; margin-bottom:0.5rem;">
+              <div>
+                <strong>${API.escapeHTML(p.title)}</strong> <code>openwiki/knowledge/${API.escapeHTML(p.doc_path)}</code> ${badge}
+                <div style="font-size:0.8rem; color:var(--text-secondary);">责任人: ${API.escapeHTML(p.owner || '-')} | 上次复核: ${p.reviewed_at ? API.formatDate(p.reviewed_at) : '未复核'}</div>
+              </div>
+              <div style="display:flex; gap:0.4rem;">
+                <button type="button" class="btn btn-primary btn-sm cw-gen-btn" data-id="${p.id}">🚀 秒级发布</button>
+                <button type="button" class="btn btn-outline btn-sm cw-rev-btn" data-id="${p.id}">✓ 标记已复核</button>
+                <button type="button" class="btn btn-secondary btn-sm cw-del-btn" data-id="${p.id}">🗑️</button>
+              </div>
+            </div>
+          `;
+        }).join('');
+    }
+
+    document.querySelectorAll('.cw-gen-btn').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const pageId = btn.getAttribute('data-id');
+        btn.disabled = true;
+        try {
+          const res = await API.generateRepoCustomPage(currentCustomWikiRepoId, pageId);
+          showCustomWikiAlert(res.status === 'published' ? '人工静态页已秒级发布（0 Token）！' : '已发起定向单页生成（1~2 分钟内完成）！', 'success');
+          await renderCustomWikiPages(currentCustomWikiRepoId);
+        } catch (err) {
+          showCustomWikiAlert(err.message, 'error');
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    });
+
+    document.querySelectorAll('.cw-rev-btn').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        try {
+          await API.reviewRepoCustomPage(currentCustomWikiRepoId, btn.getAttribute('data-id'));
+          showCustomWikiAlert('已更新复核时间！', 'success');
+          await renderCustomWikiPages(currentCustomWikiRepoId);
+        } catch (err) {
+          showCustomWikiAlert(err.message, 'error');
+        }
+      });
+    });
+
+    document.querySelectorAll('.cw-del-btn').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        if (!confirm('确认删除该自定义页面？')) return;
+        try {
+          await API.deleteRepoCustomPage(currentCustomWikiRepoId, btn.getAttribute('data-id'));
+          await renderCustomWikiPages(currentCustomWikiRepoId);
+        } catch (err) {
+          showCustomWikiAlert(err.message, 'error');
+        }
+      });
+    });
+  }
+
+  async function openCustomWikiModal(repoId) {
+    currentCustomWikiRepoId = repoId;
+    const titleEl = document.getElementById('customWikiModalTitle');
+    if (titleEl) titleEl.textContent = `🎨 自定义 Wiki 知识生成: ${repoId}`;
+    switchCustomWikiTab('instructions');
+    if (customWikiModal) customWikiModal.style.display = 'flex';
+    try {
+      const data = await API.getRepoInstructions(repoId);
+      const input = document.getElementById('cwInstructionsInput');
+      if (input) input.value = data.custom_instructions || '';
+      const tplBox = document.getElementById('cwTemplateButtons');
+      if (tplBox && Array.isArray(data.templates)) {
+        tplBox.innerHTML = data.templates.map((t, idx) =>
+          `<button type="button" class="btn btn-outline btn-sm cw-tpl-btn" data-idx="${idx}">${API.escapeHTML(t.name)}</button>`
+        ).join('');
+        tplBox.querySelectorAll('.cw-tpl-btn').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const tpl = data.templates[parseInt(btn.getAttribute('data-idx'), 10)];
+            if (tpl && input) input.value = tpl.content;
+          });
+        });
+      }
+      await renderCustomWikiPages(repoId);
+    } catch (err) {
+      showCustomWikiAlert(err.message, 'error');
+    }
+  }
+
+  const saveCwInstrBtn = document.getElementById('saveCwInstructionsBtn');
+  if (saveCwInstrBtn) {
+    saveCwInstrBtn.addEventListener('click', async () => {
+      const val = document.getElementById('cwInstructionsInput')?.value || '';
+      try {
+        await API.saveRepoInstructions(currentCustomWikiRepoId, val);
+        showCustomWikiAlert('生成规范已保存并同步至 openwiki/INSTRUCTIONS.md！', 'success');
+      } catch (err) {
+        showCustomWikiAlert(err.message, 'error');
+      }
+    });
+  }
+
+  const addCwAiBtn = document.getElementById('addCwAiPageBtn');
+  if (addCwAiBtn) {
+    addCwAiBtn.addEventListener('click', async () => {
+      const docPath = document.getElementById('cwAiPathInput')?.value.trim() || '';
+      const title = document.getElementById('cwAiTitleInput')?.value.trim() || '';
+      const seedsRaw = document.getElementById('cwAiSeedsInput')?.value || '';
+      const prompt = document.getElementById('cwAiPromptInput')?.value.trim() || '';
+      const seedPaths = seedsRaw.split(',').map(s => s.trim()).filter(Boolean);
+      try {
+        await API.saveRepoCustomPage(currentCustomWikiRepoId, { doc_path: docPath, title, kind: 'ai_dynamic', seed_paths: seedPaths, prompt });
+        showCustomWikiAlert('自定义 AI 专题页已保存！可点击「立即生成此页」。', 'success');
+        await renderCustomWikiPages(currentCustomWikiRepoId);
+      } catch (err) {
+        showCustomWikiAlert(err.message, 'error');
+      }
+    });
+  }
+
+  const addCwHumanBtn = document.getElementById('addCwHumanPageBtn');
+  if (addCwHumanBtn) {
+    addCwHumanBtn.addEventListener('click', async () => {
+      const docPath = document.getElementById('cwHumanPathInput')?.value.trim() || '';
+      const title = document.getElementById('cwHumanTitleInput')?.value.trim() || '';
+      const owner = document.getElementById('cwHumanOwnerInput')?.value.trim() || '';
+      const cycle = parseInt(document.getElementById('cwHumanCycleInput')?.value || '90', 10) || 90;
+      const staticContent = document.getElementById('cwHumanContentInput')?.value || '';
+      try {
+        await API.saveRepoCustomPage(currentCustomWikiRepoId, { doc_path: docPath, title, kind: 'human_static', owner, review_cycle_days: cycle, static_content: staticContent });
+        showCustomWikiAlert('人工静态知识页已保存！点击「秒级发布」即可 0-Token 上线。', 'success');
+        await renderCustomWikiPages(currentCustomWikiRepoId);
+      } catch (err) {
+        showCustomWikiAlert(err.message, 'error');
       }
     });
   }

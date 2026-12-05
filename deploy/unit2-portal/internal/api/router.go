@@ -51,6 +51,10 @@ func (s *Server) routes() {
 
 	// Portal data APIs
 	s.mux.HandleFunc("/portal/repos", s.handleRepos)
+	s.mux.HandleFunc("/api/repos/instructions", s.handleRepoCustomWikiProxy)
+	s.mux.HandleFunc("/api/repos/custom-pages", s.handleRepoCustomWikiProxy)
+	s.mux.HandleFunc("/api/repos/custom-pages/generate", s.handleRepoCustomWikiProxy)
+	s.mux.HandleFunc("/api/repos/custom-pages/review", s.handleRepoCustomWikiProxy)
 	s.mux.HandleFunc("/portal/projects", s.handleProjects)
 	s.mux.HandleFunc("/portal/projects/build", s.handleProjectBuildTrigger)
 	s.mux.HandleFunc("/portal/sessions", s.handleSessions)

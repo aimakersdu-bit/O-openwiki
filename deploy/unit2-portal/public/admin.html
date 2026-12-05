@@ -949,6 +949,72 @@ credit-audit,信贷风控审批,https://github.com/bank/credit-audit.git,master,
     </div>
   </div>
 
+  <!-- Modal: Qoder-style Per-Repo Custom Wiki -->
+  <div id="customWikiModal" class="modal-overlay" style="display:none;">
+    <div class="modal-card" style="max-width: 860px; width: 92vw;">
+      <div class="modal-header">
+        <h3 id="customWikiModalTitle">🎨 自定义 Wiki 知识生成</h3>
+        <button id="closeCustomWikiModalBtn" class="btn-close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div style="display:flex; gap:0.5rem; margin-bottom:1rem; border-bottom:1px solid var(--border-color); padding-bottom:0.75rem;">
+          <button type="button" class="btn btn-primary btn-sm cw-tab-btn" data-tab="instructions">📜 生成规范 (INSTRUCTIONS.md)</button>
+          <button type="button" class="btn btn-secondary btn-sm cw-tab-btn" data-tab="ai_dynamic">🤖 自定义 AI 专题页</button>
+          <button type="button" class="btn btn-secondary btn-sm cw-tab-btn" data-tab="human_static">🛡️ 人工静态知识页 (AI 只读)</button>
+        </div>
+
+        <div id="customWikiAlert" class="alert" style="display:none; margin-bottom:0.75rem;"></div>
+
+        <!-- Tab 1: INSTRUCTIONS.md -->
+        <div id="cwTabInstructions" class="cw-tab-panel">
+          <p style="color:var(--text-secondary); font-size:0.875rem; margin-bottom:0.5rem;">
+            仓库级生成规范会自动写入 <code>openwiki/INSTRUCTIONS.md</code>，每次 <code>--init</code> / <code>--update</code> 均会被保留并注入规划器。
+          </p>
+          <div id="cwTemplateButtons" style="display:flex; gap:0.5rem; flex-wrap:wrap; margin-bottom:0.75rem;"></div>
+          <textarea id="cwInstructionsInput" rows="10" placeholder="输入针对该代码仓的业务背景、核心链路关注点、术语口径与敏感信息脱敏要求..." style="width:100%; padding:0.65rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary); font-family:monospace;"></textarea>
+          <div style="display:flex; justify-content:flex-end; margin-top:0.75rem;">
+            <button type="button" id="saveCwInstructionsBtn" class="btn btn-primary">💾 保存并同步 INSTRUCTIONS.md</button>
+          </div>
+        </div>
+
+        <!-- Tab 2: AI Dynamic Custom Pages -->
+        <div id="cwTabAiDynamic" class="cw-tab-panel" style="display:none;">
+          <p style="color:var(--text-secondary); font-size:0.875rem; margin-bottom:0.75rem;">
+            基于 v0.9.0 Scoped Update 定向生成单页并自动纳入 <code>.claims/</code> 每日增量保鲜，不触碰无关页面。
+          </p>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.5rem; margin-bottom:0.5rem;">
+            <input type="text" id="cwAiPathInput" placeholder="页面路径，如 workflows/clearing.md" style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+            <input type="text" id="cwAiTitleInput" placeholder="专题标题，如 资金清结算链路" style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+          </div>
+          <input type="text" id="cwAiSeedsInput" placeholder="关注代码目录（逗号分隔，可选），如 src/clearing/, src/reconcile/" style="width:100%; padding:0.45rem; margin-bottom:0.5rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+          <textarea id="cwAiPromptInput" rows="3" placeholder="撰写要求与重点问题..." style="width:100%; padding:0.5rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);"></textarea>
+          <div style="display:flex; justify-content:flex-end; margin:0.5rem 0 1rem;">
+            <button type="button" id="addCwAiPageBtn" class="btn btn-primary btn-sm">➕ 保存自定义 AI 专题页</button>
+          </div>
+          <div id="cwAiPagesList"></div>
+        </div>
+
+        <!-- Tab 3: Human Static Knowledge Pages -->
+        <div id="cwTabHumanStatic" class="cw-tab-panel" style="display:none;">
+          <p style="color:var(--text-secondary); font-size:0.875rem; margin-bottom:0.75rem;">
+            人工权威文档写入 <code>openwiki/knowledge/</code>，受引擎级 AI 只读红线保护（<code>--init</code> 不丢失），保存即走 0-Token 秒级发布。
+          </p>
+          <div style="display:grid; grid-template-columns:1fr 1fr 120px 100px; gap:0.5rem; margin-bottom:0.5rem;">
+            <input type="text" id="cwHumanPathInput" placeholder="相对路径，如 ops/runbook.md" style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+            <input type="text" id="cwHumanTitleInput" placeholder="文档标题" style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+            <input type="text" id="cwHumanOwnerInput" placeholder="责任人" style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+            <input type="number" id="cwHumanCycleInput" value="90" min="1" placeholder="复核天数" style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+          </div>
+          <textarea id="cwHumanContentInput" rows="6" placeholder="# 标题&#10;&#10;在此编写 Markdown 正文..." style="width:100%; padding:0.5rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary); font-family:monospace;"></textarea>
+          <div style="display:flex; justify-content:flex-end; margin:0.5rem 0 1rem;">
+            <button type="button" id="addCwHumanPageBtn" class="btn btn-primary btn-sm">💾 保存人工静态页</button>
+          </div>
+          <div id="cwHumanPagesList"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <script src="js/auth.js?v=20261111a"></script>
   <script src="js/api.js?v=20261111c"></script>
   <script src="js/admin.js?v=20261117a"></script>

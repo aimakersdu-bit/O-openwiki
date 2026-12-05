@@ -488,5 +488,70 @@ window.API = {
     });
     if (!res.ok) throw new Error('清理日志失败 (' + res.status + ')');
     return await res.json();
+  },
+
+  // Per-repo Qoder-style Custom Wiki APIs
+  async getRepoInstructions(repoId) {
+    const res = await fetch(`/api/repos/instructions?repo_id=${encodeURIComponent(repoId)}`);
+    if (!res.ok) throw new Error('获取生成规范失败 (' + res.status + ')');
+    return await res.json();
+  },
+
+  async saveRepoInstructions(repoId, customInstructions) {
+    const res = await fetch(`/api/repos/instructions?repo_id=${encodeURIComponent(repoId)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ custom_instructions: customInstructions })
+    });
+    if (!res.ok) throw new Error('保存生成规范失败 (' + res.status + ')');
+    return await res.json();
+  },
+
+  async listRepoCustomPages(repoId) {
+    const res = await fetch(`/api/repos/custom-pages?repo_id=${encodeURIComponent(repoId)}`);
+    if (!res.ok) throw new Error('获取自定义专题页失败 (' + res.status + ')');
+    return await res.json();
+  },
+
+  async saveRepoCustomPage(repoId, page) {
+    const res = await fetch(`/api/repos/custom-pages?repo_id=${encodeURIComponent(repoId)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(page)
+    });
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(errText || '保存自定义页面失败 (' + res.status + ')');
+    }
+    return await res.json();
+  },
+
+  async deleteRepoCustomPage(repoId, pageId) {
+    const res = await fetch(`/api/repos/custom-pages?repo_id=${encodeURIComponent(repoId)}&id=${encodeURIComponent(pageId)}`, {
+      method: 'DELETE'
+    });
+    if (!res.ok) throw new Error('删除自定义页面失败 (' + res.status + ')');
+    return await res.json();
+  },
+
+  async generateRepoCustomPage(repoId, pageId) {
+    const res = await fetch(`/api/repos/custom-pages/generate?repo_id=${encodeURIComponent(repoId)}&id=${encodeURIComponent(pageId)}`, {
+      method: 'POST'
+    });
+    const text = await res.text();
+    if (!res.ok) {
+      let msg = text;
+      try { msg = JSON.parse(text).error || text; } catch {}
+      throw new Error(msg || '生成自定义页面失败 (' + res.status + ')');
+    }
+    try { return JSON.parse(text); } catch { return { status: 'ok' }; }
+  },
+
+  async reviewRepoCustomPage(repoId, pageId) {
+    const res = await fetch(`/api/repos/custom-pages/review?repo_id=${encodeURIComponent(repoId)}&id=${encodeURIComponent(pageId)}`, {
+      method: 'POST'
+    });
+    if (!res.ok) throw new Error('标记已复核失败 (' + res.status + ')');
+    return await res.json();
   }
 };
