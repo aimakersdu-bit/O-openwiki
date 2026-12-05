@@ -21,10 +21,11 @@ CREATE TABLE IF NOT EXISTS repos (
     tier            VARCHAR(64) NOT NULL DEFAULT 'B',
     business_domain VARCHAR(255) NOT NULL DEFAULT '',
     last_release_at DATETIME NULL,
-    volume_id       VARCHAR(255) NOT NULL DEFAULT '',
-    size_bytes      BIGINT NOT NULL DEFAULT 0,
-    created_at      DATETIME DEFAULT CURRENT_TIMESTAMP,
-    updated_at      DATETIME DEFAULT CURRENT_TIMESTAMP
+    volume_id           VARCHAR(255) NOT NULL DEFAULT '',
+    size_bytes          BIGINT NOT NULL DEFAULT 0,
+    custom_instructions MEDIUMTEXT NULL,
+    created_at          DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at          DATETIME DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS builds (
@@ -32,6 +33,9 @@ CREATE TABLE IF NOT EXISTS builds (
     repo_id              VARCHAR(255) NOT NULL,
     git_head             VARCHAR(255),
     status               VARCHAR(255) NOT NULL DEFAULT 'pending',
+    build_kind           VARCHAR(32) NOT NULL DEFAULT 'incremental',
+    pages_updated        INT NOT NULL DEFAULT 0,
+    pages_deferred       INT NOT NULL DEFAULT 0,
     started_at           DATETIME NULL,
     finished_at          DATETIME NULL,
     log                  LONGTEXT,
@@ -41,6 +45,24 @@ CREATE TABLE IF NOT EXISTS builds (
     completion_tokens    BIGINT DEFAULT 0,
     total_tokens         BIGINT DEFAULT 0,
     saved_tokens         BIGINT DEFAULT 0
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS repo_custom_pages (
+    id                INT AUTO_INCREMENT PRIMARY KEY,
+    repo_id           VARCHAR(191) NOT NULL,
+    doc_path          VARCHAR(191) NOT NULL,
+    title             VARCHAR(255) NOT NULL,
+    kind              VARCHAR(32)  NOT NULL DEFAULT 'ai_dynamic',
+    seed_paths        TEXT         NULL,
+    prompt            MEDIUMTEXT   NULL,
+    static_content    MEDIUMTEXT   NULL,
+    owner             VARCHAR(128) NOT NULL DEFAULT '',
+    reviewed_at       DATETIME     NULL,
+    review_cycle_days INT          NOT NULL DEFAULT 90,
+    last_generated_at DATETIME     NULL,
+    created_at        DATETIME     DEFAULT CURRENT_TIMESTAMP,
+    updated_at        DATETIME     DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uk_repo_custom_page (repo_id, doc_path)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS qa_sessions (

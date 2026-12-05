@@ -392,6 +392,23 @@ func (db *DB) migrate() error {
 			answer     MEDIUMTEXT,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+		`CREATE TABLE IF NOT EXISTS repo_custom_pages (
+			id                INT AUTO_INCREMENT PRIMARY KEY,
+			repo_id           VARCHAR(191) NOT NULL,
+			doc_path          VARCHAR(191) NOT NULL,
+			title             VARCHAR(255) NOT NULL,
+			kind              VARCHAR(32)  NOT NULL DEFAULT 'ai_dynamic',
+			seed_paths        TEXT         NULL,
+			prompt            MEDIUMTEXT   NULL,
+			static_content    MEDIUMTEXT   NULL,
+			owner             VARCHAR(128) NOT NULL DEFAULT '',
+			reviewed_at       DATETIME     NULL,
+			review_cycle_days INT          NOT NULL DEFAULT 90,
+			last_generated_at DATETIME     NULL,
+			created_at        DATETIME     DEFAULT CURRENT_TIMESTAMP,
+			updated_at        DATETIME     DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+			UNIQUE KEY uk_repo_custom_page (repo_id, doc_path)
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 	}
 
 	for _, t := range tables {
@@ -408,6 +425,10 @@ func (db *DB) migrate() error {
 		`ALTER TABLE repos ADD COLUMN last_release_at DATETIME NULL`,
 		`ALTER TABLE repos ADD COLUMN volume_id VARCHAR(255) NOT NULL DEFAULT ''`,
 		`ALTER TABLE repos ADD COLUMN size_bytes BIGINT NOT NULL DEFAULT 0`,
+		`ALTER TABLE repos ADD COLUMN custom_instructions MEDIUMTEXT NULL`,
+		`ALTER TABLE builds ADD COLUMN build_kind VARCHAR(32) NOT NULL DEFAULT 'incremental'`,
+		`ALTER TABLE builds ADD COLUMN pages_updated INT NOT NULL DEFAULT 0`,
+		`ALTER TABLE builds ADD COLUMN pages_deferred INT NOT NULL DEFAULT 0`,
 		`ALTER TABLE projects ADD COLUMN business_domain VARCHAR(255) NOT NULL DEFAULT ''`,
 		`ALTER TABLE projects ADD COLUMN architecture_md MEDIUMTEXT`,
 		`ALTER TABLE projects ADD COLUMN tri_code VARCHAR(255) NOT NULL DEFAULT ''`,
@@ -572,10 +593,11 @@ type Repo struct {
 	Tier           string `json:"tier"`            // A, B, C 等级
 	BusinessDomain string `json:"business_domain"` // 所属微服务业务域
 	LastReleaseAt  string `json:"last_release_at"` // 最近发版时间
-	VolumeID       string `json:"volume_id"`       // 所在物理数据盘ID (如 vol1, vol2)
-	SizeBytes      int64  `json:"size_bytes"`      // 仓库实际占用磁盘字节数
-	CreatedAt      string `json:"created_at"`
-	UpdatedAt      string `json:"updated_at"`
+	VolumeID           string `json:"volume_id"`           // 所在物理数据盘ID (如 vol1, vol2)
+	SizeBytes          int64  `json:"size_bytes"`          // 仓库实际占用磁盘字节数
+	CustomInstructions string `json:"custom_instructions"` // 仓库级自定义 Wiki 生成规范 (INSTRUCTIONS.md)
+	CreatedAt          string `json:"created_at"`
+	UpdatedAt          string `json:"updated_at"`
 }
 
 func nullIfEmpty(s string) interface{} {
@@ -591,7 +613,7 @@ func (db *DB) ListRepos() ([]Repo, error) {
 	rows, err := db.conn.Query(`SELECT id, name, git_url, branch, local_path, 
 		COALESCE(wiki_dir,''), COALESCE(static_dir,''), schedule, status, 
 		COALESCE(tier,'B'), COALESCE(business_domain,''), COALESCE(DATE_FORMAT(last_release_at, '%Y-%m-%d %H:%i:%s'),''),
-		COALESCE(volume_id,''), COALESCE(size_bytes, 0),
+		COALESCE(volume_id,''), COALESCE(size_bytes, 0), COALESCE(custom_instructions,''),
 		created_at, updated_at FROM repos ORDER BY name`)
 	if err != nil {
 		return nil, err
@@ -604,7 +626,7 @@ func (db *DB) ListRepos() ([]Repo, error) {
 		if err := rows.Scan(&r.ID, &r.Name, &r.GitURL, &r.Branch, &r.LocalPath,
 			&r.WikiDir, &r.StaticDir, &r.Schedule, &r.Status,
 			&r.Tier, &r.BusinessDomain, &r.LastReleaseAt,
-			&r.VolumeID, &r.SizeBytes,
+			&r.VolumeID, &r.SizeBytes, &r.CustomInstructions,
 			&r.CreatedAt, &r.UpdatedAt); err != nil {
 			return nil, err
 		}
@@ -619,12 +641,12 @@ func (db *DB) GetRepo(id string) (*Repo, error) {
 	err := db.conn.QueryRow(`SELECT id, name, git_url, branch, local_path, 
 		COALESCE(wiki_dir,''), COALESCE(static_dir,''), schedule, status, 
 		COALESCE(tier,'B'), COALESCE(business_domain,''), COALESCE(DATE_FORMAT(last_release_at, '%Y-%m-%d %H:%i:%s'),''),
-		COALESCE(volume_id,''), COALESCE(size_bytes, 0),
+		COALESCE(volume_id,''), COALESCE(size_bytes, 0), COALESCE(custom_instructions,''),
 		created_at, updated_at FROM repos WHERE id = ?`, id).
 		Scan(&r.ID, &r.Name, &r.GitURL, &r.Branch, &r.LocalPath,
 			&r.WikiDir, &r.StaticDir, &r.Schedule, &r.Status,
 			&r.Tier, &r.BusinessDomain, &r.LastReleaseAt,
-			&r.VolumeID, &r.SizeBytes,
+			&r.VolumeID, &r.SizeBytes, &r.CustomInstructions,
 			&r.CreatedAt, &r.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -648,12 +670,12 @@ func (db *DB) GetRepoByNameOrID(identifier string) (*Repo, error) {
 	err = db.conn.QueryRow(`SELECT id, name, git_url, branch, local_path, 
 		COALESCE(wiki_dir,''), COALESCE(static_dir,''), schedule, status, 
 		COALESCE(tier,'B'), COALESCE(business_domain,''), COALESCE(DATE_FORMAT(last_release_at, '%Y-%m-%d %H:%i:%s'),''),
-		COALESCE(volume_id,''), COALESCE(size_bytes, 0),
+		COALESCE(volume_id,''), COALESCE(size_bytes, 0), COALESCE(custom_instructions,''),
 		created_at, updated_at FROM repos WHERE name = ? LIMIT 1`, identifier).
 		Scan(&r.ID, &r.Name, &r.GitURL, &r.Branch, &r.LocalPath,
 			&r.WikiDir, &r.StaticDir, &r.Schedule, &r.Status,
 			&r.Tier, &r.BusinessDomain, &r.LastReleaseAt,
-			&r.VolumeID, &r.SizeBytes,
+			&r.VolumeID, &r.SizeBytes, &r.CustomInstructions,
 			&r.CreatedAt, &r.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -700,6 +722,9 @@ func (db *DB) DeleteRepo(id string) error {
 	if _, err := tx.Exec(`DELETE FROM qa_sessions WHERE repo_id = ?`, id); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(`DELETE FROM repo_custom_pages WHERE repo_id = ?`, id); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(`DELETE FROM repos WHERE id = ?`, id); err != nil {
 		return err
 	}
@@ -730,6 +755,9 @@ type Build struct {
 	CompletionTokens   int64  `json:"completion_tokens"`
 	TotalTokens        int64  `json:"total_tokens"`
 	SavedTokens        int64  `json:"saved_tokens"`
+	BuildKind          string `json:"build_kind"`
+	PagesUpdated       int    `json:"pages_updated"`
+	PagesDeferred      int    `json:"pages_deferred"`
 }
 
 // CreateBuild inserts a new build record and returns its ID.
@@ -814,7 +842,8 @@ func (db *DB) UpdateBuildLog(id int64, buildLog, buildErr string) error {
 func (db *DB) ListBuilds(repoID string, limit int) ([]Build, error) {
 	rows, err := db.conn.Query(`SELECT id, repo_id, COALESCE(git_head,''), status, 
 		COALESCE(started_at,''), COALESCE(finished_at,''), COALESCE(log,''), COALESCE(error,''),
-		COALESCE(rate_limited_retries, 0), COALESCE(prompt_tokens, 0), COALESCE(completion_tokens, 0), COALESCE(total_tokens, 0), COALESCE(saved_tokens, 0)
+		COALESCE(rate_limited_retries, 0), COALESCE(prompt_tokens, 0), COALESCE(completion_tokens, 0), COALESCE(total_tokens, 0), COALESCE(saved_tokens, 0),
+		COALESCE(build_kind, 'incremental'), COALESCE(pages_updated, 0), COALESCE(pages_deferred, 0)
 		FROM builds WHERE repo_id = ? ORDER BY id DESC LIMIT ?`, repoID, limit)
 	if err != nil {
 		return nil, err
@@ -826,7 +855,8 @@ func (db *DB) ListBuilds(repoID string, limit int) ([]Build, error) {
 		var b Build
 		if err := rows.Scan(&b.ID, &b.RepoID, &b.GitHead, &b.Status,
 			&b.StartedAt, &b.FinishedAt, &b.Log, &b.Error,
-			&b.RateLimitedRetries, &b.PromptTokens, &b.CompletionTokens, &b.TotalTokens, &b.SavedTokens); err != nil {
+			&b.RateLimitedRetries, &b.PromptTokens, &b.CompletionTokens, &b.TotalTokens, &b.SavedTokens,
+			&b.BuildKind, &b.PagesUpdated, &b.PagesDeferred); err != nil {
 			return nil, err
 		}
 		builds = append(builds, b)
@@ -838,7 +868,8 @@ func (db *DB) ListBuilds(repoID string, limit int) ([]Build, error) {
 func (db *DB) ListBuildsSummary(repoID string, limit int) ([]Build, error) {
 	rows, err := db.conn.Query(`SELECT id, repo_id, COALESCE(git_head,''), status,
 		COALESCE(started_at,''), COALESCE(finished_at,''), COALESCE(error,''),
-		COALESCE(rate_limited_retries, 0), COALESCE(prompt_tokens, 0), COALESCE(completion_tokens, 0), COALESCE(total_tokens, 0), COALESCE(saved_tokens, 0)
+		COALESCE(rate_limited_retries, 0), COALESCE(prompt_tokens, 0), COALESCE(completion_tokens, 0), COALESCE(total_tokens, 0), COALESCE(saved_tokens, 0),
+		COALESCE(build_kind, 'incremental'), COALESCE(pages_updated, 0), COALESCE(pages_deferred, 0)
 		FROM builds WHERE repo_id = ? ORDER BY id DESC LIMIT ?`, repoID, limit)
 	if err != nil {
 		return nil, err
@@ -850,7 +881,8 @@ func (db *DB) ListBuildsSummary(repoID string, limit int) ([]Build, error) {
 		var b Build
 		if err := rows.Scan(&b.ID, &b.RepoID, &b.GitHead, &b.Status,
 			&b.StartedAt, &b.FinishedAt, &b.Error,
-			&b.RateLimitedRetries, &b.PromptTokens, &b.CompletionTokens, &b.TotalTokens, &b.SavedTokens); err != nil {
+			&b.RateLimitedRetries, &b.PromptTokens, &b.CompletionTokens, &b.TotalTokens, &b.SavedTokens,
+			&b.BuildKind, &b.PagesUpdated, &b.PagesDeferred); err != nil {
 			return nil, err
 		}
 		builds = append(builds, b)
@@ -887,7 +919,8 @@ func (db *DB) GetLatestBuildSummary(repoID string) (*Build, error) {
 func (db *DB) GetLatestFinishedBuild(repoID string) (*Build, error) {
 	query := `SELECT id, repo_id, COALESCE(git_head,''), status,
 		COALESCE(started_at,''), COALESCE(finished_at,''), COALESCE(error,''),
-		COALESCE(rate_limited_retries, 0), COALESCE(prompt_tokens, 0), COALESCE(completion_tokens, 0), COALESCE(total_tokens, 0), COALESCE(saved_tokens, 0)
+		COALESCE(rate_limited_retries, 0), COALESCE(prompt_tokens, 0), COALESCE(completion_tokens, 0), COALESCE(total_tokens, 0), COALESCE(saved_tokens, 0),
+		COALESCE(build_kind, 'incremental'), COALESCE(pages_updated, 0), COALESCE(pages_deferred, 0)
 		FROM builds
 		WHERE repo_id = ? AND status IN ('completed', 'success', 'failed', 'skipped', 'interrupted')
 		ORDER BY id DESC LIMIT 1`
@@ -896,7 +929,8 @@ func (db *DB) GetLatestFinishedBuild(repoID string) (*Build, error) {
 	var b Build
 	if err := row.Scan(&b.ID, &b.RepoID, &b.GitHead, &b.Status,
 		&b.StartedAt, &b.FinishedAt, &b.Error,
-		&b.RateLimitedRetries, &b.PromptTokens, &b.CompletionTokens, &b.TotalTokens, &b.SavedTokens); err != nil {
+		&b.RateLimitedRetries, &b.PromptTokens, &b.CompletionTokens, &b.TotalTokens, &b.SavedTokens,
+		&b.BuildKind, &b.PagesUpdated, &b.PagesDeferred); err != nil {
 		if errors.Is(err, sql.ErrNoRows) || err == sql.ErrNoRows {
 			return nil, nil
 		}
