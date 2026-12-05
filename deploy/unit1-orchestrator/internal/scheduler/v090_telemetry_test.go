@@ -33,3 +33,4 @@ OPENWIKI_RUN_SUMMARY {"status":"partial","mode":"update","pages_updated":2,"page
 		t.Fatalf("concurrent progress must not be miscounted as noop: %+v", telConc)
 	}
 }
+

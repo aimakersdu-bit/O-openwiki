@@ -55,3 +55,4 @@ func TestNeedsHeavyBaselineMigrationMatchesV090AutoSeeding(t *testing.T) {
 		t.Fatalf("quota should reset on next calendar day")
 	}
 }
+

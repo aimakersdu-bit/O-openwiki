@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -108,11 +110,13 @@ func (s *Server) handleRepoInstructions(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		if repo.LocalPath != "" {
-			wikiDir := repo.WikiDir
-			if wikiDir == "" {
-				wikiDir = repo.LocalPath + "/openwiki"
+			if _, gitErr := os.Stat(filepath.Join(repo.LocalPath, ".git")); gitErr == nil {
+				wikiDir := repo.WikiDir
+				if wikiDir == "" {
+					wikiDir = filepath.Join(repo.LocalPath, "openwiki")
+				}
+				_ = scheduler.SyncRepoInstructionsBeforeBuild(repo.LocalPath, wikiDir, req.CustomInstructions)
 			}
-			_ = scheduler.SyncRepoInstructionsBeforeBuild(repo.LocalPath, wikiDir, req.CustomInstructions)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
@@ -289,3 +293,4 @@ func (s *Server) handleRepoCustomPageReview(w http.ResponseWriter, r *http.Reque
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write([]byte(`{"status":"reviewed"}`))
 }
+

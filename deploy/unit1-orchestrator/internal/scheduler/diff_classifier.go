@@ -132,3 +132,4 @@ func AdvanceLastUpdateGitHead(wikiDir, newHead string) error {
 	}
 	return os.Rename(tmp, metaPath)
 }
+

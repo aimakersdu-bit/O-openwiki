@@ -121,3 +121,4 @@ func (q *BaselineMigrationQuota) TryConsume(now time.Time) bool {
 	}
 	return true
 }
+

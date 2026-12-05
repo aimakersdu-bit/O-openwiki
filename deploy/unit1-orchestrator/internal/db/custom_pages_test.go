@@ -66,3 +66,4 @@ func TestSyncRepoInstructionsFileWritesAndClears(t *testing.T) {
 		t.Fatalf("expected INSTRUCTIONS.md removed when instructions cleared")
 	}
 }
+

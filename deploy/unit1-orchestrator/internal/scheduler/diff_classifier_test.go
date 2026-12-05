@@ -29,3 +29,4 @@ func TestClassifyGitDiffUsesDynamicKnowledgeDir(t *testing.T) {
 		t.Fatalf("expected DiffNone for empty slice, got %s", got)
 	}
 }
+

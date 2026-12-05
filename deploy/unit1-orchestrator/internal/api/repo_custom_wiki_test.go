@@ -26,3 +26,4 @@ func TestRepoCustomWikiRequiresRepoIDQueryParam(t *testing.T) {
 		}
 	}
 }
+

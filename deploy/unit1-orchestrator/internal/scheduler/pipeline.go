@@ -555,7 +555,11 @@ func (p *BuildPipeline) ExecuteWithOptions(ctx context.Context, repo *db.Repo, o
 						}
 					case DiffNonCodeOnly:
 						if !enrichmentPending && p.builder.IsWikiComplete(repo.WikiDir) && p.builder.IsStaticOutputComplete(repo.ID) {
-							_ = AdvanceLastUpdateGitHead(repo.WikiDir, status.RemoteHead)
+							wDir := repo.WikiDir
+							if wDir == "" {
+								wDir = filepath.Join(repo.LocalPath, "openwiki")
+							}
+							_ = AdvanceLastUpdateGitHead(wDir, status.RemoteHead)
 							msg := fmt.Sprintf("Git diff (%d files) touched only non-code/ignored files; advanced gitHead to %s and skipped LLM build (0 tokens).\n", len(changedFiles), status.RemoteHead)
 							logBuf.WriteString(msg)
 							log.Printf("[pipeline][%s] %s", repo.ID, strings.TrimSpace(msg))
@@ -593,12 +597,16 @@ func (p *BuildPipeline) ExecuteWithOptions(ctx context.Context, repo *db.Repo, o
 		}
 	}
 
-	if err := SyncRepoInstructionsBeforeBuild(repo.LocalPath, repo.WikiDir, repo.CustomInstructions); err != nil {
+	wikiDir := repo.WikiDir
+	if wikiDir == "" {
+		wikiDir = filepath.Join(repo.LocalPath, "openwiki")
+	}
+	if err := SyncRepoInstructionsBeforeBuild(repo.LocalPath, wikiDir, repo.CustomInstructions); err != nil {
 		log.Printf("[pipeline][%s] warning: failed to sync INSTRUCTIONS.md: %v", repo.ID, err)
 	}
 
 	isHeavyMigration := false
-	if !force && mode == BuildModeFull && NeedsHeavyBaselineMigration(repo.LocalPath, repo.WikiDir) {
+	if !force && mode == BuildModeFull && NeedsHeavyBaselineMigration(repo.LocalPath, wikiDir) {
 		p.mu.Lock()
 		q := p.baselineQuota
 		p.mu.Unlock()

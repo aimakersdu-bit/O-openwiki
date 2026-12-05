@@ -258,3 +258,4 @@ func (db *DB) MarkRepoCustomPageReviewed(repoID string, pageID int64) error {
 	_, err := db.conn.Exec(`UPDATE repo_custom_pages SET reviewed_at = CURRENT_TIMESTAMP WHERE id = ? AND repo_id = ?`, pageID, repoID)
 	return err
 }
+

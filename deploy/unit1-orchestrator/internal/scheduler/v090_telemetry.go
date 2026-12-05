@@ -73,3 +73,4 @@ func ParseV090BuildTelemetry(logContent string) V090BuildTelemetry {
 	}
 	return tel
 }
+
