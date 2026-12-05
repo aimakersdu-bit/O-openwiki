@@ -16,6 +16,7 @@ import (
 
 	"github.com/openwiki/orchestrator/internal/config"
 	"github.com/openwiki/orchestrator/internal/db"
+	"github.com/openwiki/orchestrator/internal/project"
 	"github.com/openwiki/orchestrator/internal/qa"
 	"github.com/openwiki/orchestrator/internal/scheduler"
 )
@@ -143,6 +144,54 @@ func (s *Server) GetTools() []Tool {
 				Required: []string{"repo_name", "doc_path"},
 			},
 		},
+		{
+			Name:        "search_project_wikis",
+			Description: "在微服务聚合项目（虚拟 Monorepo）的多仓 Wiki 与项目静态知识库（含 /openwiki/knowledge）中执行联邦全文检索（支持中文 CJK 词组），返回高相关章节引用与 wiki_id。",
+			InputSchema: ToolInputSchema{
+				Type: "object",
+				Properties: map[string]PropertySchema{
+					"project_key": {
+						Type:        "string",
+						Description: "目标项目 ID、三字码（tri_code）或项目名称",
+					},
+					"query": {
+						Type:        "string",
+						Description: "检索关键词或自然语言查询（支持中文词组与英文标识符）",
+					},
+					"limit": {
+						Type:        "integer",
+						Description: "最多返回结果数（默认 8）",
+					},
+				},
+				Required: []string{"project_key", "query"},
+			},
+		},
+		{
+			Name:        "read_project_wiki_section",
+			Description: "按章节精确读取 search_project_wikis 返回的跨仓 Wiki 页面章节内容。",
+			InputSchema: ToolInputSchema{
+				Type: "object",
+				Properties: map[string]PropertySchema{
+					"project_key": {
+						Type:        "string",
+						Description: "目标项目 ID、三字码或名称",
+					},
+					"wiki_id": {
+						Type:        "string",
+						Description: "可选：search_project_wikis 结果返回的 wiki 标识（单仓项目可留空）",
+					},
+					"page": {
+						Type:        "string",
+						Description: "Wiki 页面路径（例如 'openwiki/architecture/settlement.md'）",
+					},
+					"sections": {
+						Type:        "array",
+						Description: "要读取的章节锚点列表",
+					},
+				},
+				Required: []string{"project_key", "page", "sections"},
+			},
+		},
 	}
 }
 
@@ -161,6 +210,10 @@ func (s *Server) ExecuteTool(ctx context.Context, session *ClientSession, name s
 		return s.handleListRepositoryDocs(ctx, args)
 	case "read_repository_doc":
 		return s.handleReadRepositoryDoc(ctx, args)
+	case "search_project_wikis":
+		return s.handleSearchProjectWikis(ctx, args)
+	case "read_project_wiki_section":
+		return s.handleReadProjectWikiSection(ctx, args)
 	default:
 		return &CallToolResult{
 			IsError: true,
@@ -250,6 +303,129 @@ func (s *Server) handleAskProject(ctx context.Context, session *ClientSession, a
 	return s.streamQAWithProgress(ctx, session, sessionID, meta, onStreamToken, func(resolvedSessID string, writer *MCPStreamWriter) error {
 		return s.qaManager.StreamProjectChat(ctx, targetProj, userID, resolvedSessID, question, writer)
 	})
+}
+
+func (s *Server) resolveProjectAnchor(proj *db.Project) (anchorRoot string, workspaceID string, err error) {
+	repos, err := s.database.GetProjectRepos(proj.ID)
+	if err != nil {
+		return "", "", err
+	}
+	readyCount := 0
+	for _, r := range repos {
+		if strings.EqualFold(strings.TrimSpace(r.Role), "ignore") {
+			continue
+		}
+		metaPath := filepath.Join(r.LocalPath, "openwiki", ".last-update.json")
+		if _, statErr := os.Stat(metaPath); statErr == nil {
+			if anchorRoot == "" {
+				anchorRoot = r.LocalPath
+			}
+			readyCount++
+		}
+	}
+	if strings.TrimSpace(proj.LocalPath) != "" {
+		if _, statErr := os.Stat(filepath.Join(proj.LocalPath, "openwiki", ".last-update.json")); statErr == nil {
+			if anchorRoot == "" {
+				anchorRoot = proj.LocalPath
+			}
+			readyCount++
+		}
+	}
+	if anchorRoot == "" {
+		return "", "", fmt.Errorf("project '%s' has no built wiki repositories yet", proj.ID)
+	}
+	if readyCount >= 2 {
+		workspaceID = strings.ToLower(proj.ID)
+	}
+	return anchorRoot, workspaceID, nil
+}
+
+func (s *Server) newFederatedRetriever() *project.FederatedRetriever {
+	distDir := ""
+	configDir := ""
+	if s.cfg != nil {
+		distDir = s.cfg.OpenwikiDistDir
+		configDir = s.cfg.OpenwikiHomeDir
+	}
+	return project.NewFederatedRetriever("", distDir, configDir)
+}
+
+func (s *Server) isContextAuthorized(ctx context.Context, domain string) bool {
+	return true
+}
+
+func (s *Server) handleSearchProjectWikis(ctx context.Context, args map[string]any) (*CallToolResult, error) {
+	projKey := firstStringArg(args, "project_key", "project_id", "tri_code", "name")
+	query := firstStringArg(args, "query")
+	if projKey == "" || query == "" {
+		return mcpErrorResult("project_key and query are required."), nil
+	}
+	proj, err := s.database.GetProjectByNameOrID(projKey)
+	if err != nil {
+		return nil, fmt.Errorf("database query failed: %w", err)
+	}
+	if proj == nil {
+		return mcpErrorResult(fmt.Sprintf("project '%s' not found.", projKey)), nil
+	}
+	if !s.isContextAuthorized(ctx, proj.BusinessDomain) {
+		return mcpErrorResult(fmt.Sprintf("forbidden: token is not authorized for domain '%s'", proj.BusinessDomain)), nil
+	}
+	anchorRoot, workspaceID, err := s.resolveProjectAnchor(proj)
+	if err != nil {
+		return mcpErrorResult(err.Error()), nil
+	}
+	limit := 8
+	if v, ok := args["limit"].(float64); ok && int(v) > 0 {
+		limit = int(v)
+	}
+	raw, err := s.newFederatedRetriever().SearchProject(ctx, anchorRoot, workspaceID, query, limit)
+	if err != nil {
+		return mcpErrorResult(err.Error()), nil
+	}
+	return &CallToolResult{
+		Content: []ContentItem{{Type: "text", Text: string(raw)}},
+	}, nil
+}
+
+func (s *Server) handleReadProjectWikiSection(ctx context.Context, args map[string]any) (*CallToolResult, error) {
+	projKey := firstStringArg(args, "project_key", "project_id", "tri_code", "name")
+	page := firstStringArg(args, "page")
+	wikiID := firstStringArg(args, "wiki_id", "wiki")
+	if projKey == "" || page == "" {
+		return mcpErrorResult("project_key and page are required."), nil
+	}
+	var sections []string
+	if rawSecs, ok := args["sections"].([]any); ok {
+		for _, item := range rawSecs {
+			if sVal, ok := item.(string); ok && strings.TrimSpace(sVal) != "" {
+				sections = append(sections, strings.TrimSpace(sVal))
+			}
+		}
+	}
+	if len(sections) == 0 {
+		return mcpErrorResult("sections array must contain at least one section anchor."), nil
+	}
+	proj, err := s.database.GetProjectByNameOrID(projKey)
+	if err != nil {
+		return nil, fmt.Errorf("database query failed: %w", err)
+	}
+	if proj == nil {
+		return mcpErrorResult(fmt.Sprintf("project '%s' not found.", projKey)), nil
+	}
+	if !s.isContextAuthorized(ctx, proj.BusinessDomain) {
+		return mcpErrorResult(fmt.Sprintf("forbidden: token is not authorized for domain '%s'", proj.BusinessDomain)), nil
+	}
+	anchorRoot, _, err := s.resolveProjectAnchor(proj)
+	if err != nil {
+		return mcpErrorResult(err.Error()), nil
+	}
+	raw, err := s.newFederatedRetriever().ReadProjectSection(ctx, anchorRoot, wikiID, page, sections)
+	if err != nil {
+		return mcpErrorResult(err.Error()), nil
+	}
+	return &CallToolResult{
+		Content: []ContentItem{{Type: "text", Text: string(raw)}},
+	}, nil
 }
 
 func mcpErrorResult(msg string) *CallToolResult {

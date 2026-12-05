@@ -30,11 +30,18 @@ type WikiWorkspaceEntry struct {
 	Wikis []string `json:"wikis"`
 }
 
+// WikiActiveSelection matches v0.9.0 wiki-workspaces.json active entries.
+type WikiActiveSelection struct {
+	Wiki      string `json:"wiki"`
+	Workspace string `json:"workspace"`
+}
+
 // WikiWorkspaceRegistry is the v0.9.0 ~/.openwiki/wiki-workspaces.json schema.
 type WikiWorkspaceRegistry struct {
-	Version    int                  `json:"version"`
-	Wikis      []WikiRegistryEntry  `json:"wikis"`
-	Workspaces []WikiWorkspaceEntry `json:"workspaces"`
+	Version    int                   `json:"version"`
+	Wikis      []WikiRegistryEntry   `json:"wikis"`
+	Workspaces []WikiWorkspaceEntry  `json:"workspaces"`
+	Active     []WikiActiveSelection `json:"active"`
 }
 
 // WorkspaceProjectInput bundles a project and its member repositories for registry sync.
@@ -149,6 +156,7 @@ func SyncWikiWorkspacesRegistry(configDir string, inputs []WorkspaceProjectInput
 		Version:    1,
 		Wikis:      wikis,
 		Workspaces: workspaces,
+		Active:     []WikiActiveSelection{},
 	}
 	data, err := json.MarshalIndent(reg, "", "  ")
 	if err != nil {
