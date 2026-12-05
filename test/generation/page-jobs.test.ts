@@ -510,3 +510,49 @@ describe("reconcilePageClaims", () => {
     expect(session.inspectClaims(PAGE)).toEqual(before);
   });
 });
+
+describe("skeleton-first page ordering", () => {
+  test("places quickstart.md first and shallow framework pages before deep detail pages when OPENWIKI_SKELETON_FIRST=true", () => {
+    const prev = process.env.OPENWIKI_SKELETON_FIRST;
+    process.env.OPENWIKI_SKELETON_FIRST = "true";
+    try {
+      const plan = createRepositoryPlan(
+        "init",
+        {
+          pages: [
+            {
+              path: "/openwiki/modules/auth/oauth/refresh.md",
+              title: "OAuth Refresh",
+              purpose: "detail",
+            },
+            {
+              path: "/openwiki/architecture/overview.md",
+              title: "Architecture",
+              purpose: "framework",
+            },
+            {
+              path: "/openwiki/quickstart.md",
+              title: "Quickstart",
+              purpose: "entry",
+            },
+            {
+              path: "/openwiki/overview.md",
+              title: "Overview",
+              purpose: "top-level",
+            },
+          ],
+        },
+        [],
+      );
+      expect(plan.pages.map((p) => p.path)).toEqual([
+        "/openwiki/quickstart.md",
+        "/openwiki/overview.md",
+        "/openwiki/architecture/overview.md",
+        "/openwiki/modules/auth/oauth/refresh.md",
+      ]);
+    } finally {
+      if (prev === undefined) delete process.env.OPENWIKI_SKELETON_FIRST;
+      else process.env.OPENWIKI_SKELETON_FIRST = prev;
+    }
+  });
+});

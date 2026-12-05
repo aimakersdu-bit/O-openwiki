@@ -53,6 +53,8 @@ func main() {
 	qaRunner := qa.NewRunner(cfg.OpenwikiCLI, time.Duration(cfg.QATimeoutSec)*time.Second)
 	qaPool := qa.NewPool(qaRunner, cfg.MaxConcurrentQA)
 	qaManager := qa.NewManager(cfg.QADaemonScript, cfg.QASocketDir, cfg.QAIdleTimeoutSec, cfg.OpenwikiDistDir)
+	qaManager.SetMaxActiveWorkers(cfg.QAMaxActiveWorkers)
+	qaManager.SetNodeMaxOldSpaceMB(cfg.QANodeMaxOldSpaceMB)
 	defer qaManager.Close()
 
 	// Start cron scheduler

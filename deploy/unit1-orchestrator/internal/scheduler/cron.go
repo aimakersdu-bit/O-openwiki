@@ -278,14 +278,15 @@ func (s *Scheduler) runBuildWithMode(repo db.Repo, force bool, mode BuildMode) {
 			}
 			wikiComplete := s.builder.IsWikiComplete(repo.WikiDir)
 			staticComplete := s.builder.IsStaticOutputComplete(repo.ID)
-			if prevBuildSuccess && wikiComplete && staticComplete {
+			enrichmentPending := s.builder.IsWikiEnrichmentPending(repo.WikiDir)
+			if CanSkipUnchangedBuild(prevBuildSuccess, wikiComplete, staticComplete, enrichmentPending) {
 				logBuf.WriteString(fmt.Sprintf("No updates detected (HEAD=%s) and build output is complete.\n", status.LocalHead))
 				log.Printf("[build][%s] no updates (HEAD=%s), skipping", repo.ID, status.LocalHead)
 				s.finishBuild(buildID, "skipped", logBuf.String(), "")
 				return
 			}
-			regenMsg := fmt.Sprintf("No git updates (HEAD=%s), but prior build/output is incomplete (prev_ok=%v, wiki_ok=%v, static_ok=%v); skipping git pull and regenerating.\n",
-				status.LocalHead, prevBuildSuccess, wikiComplete, staticComplete)
+			regenMsg := fmt.Sprintf("No git updates (HEAD=%s), but prior build/output is incomplete or pending enrichment (prev_ok=%v, wiki_ok=%v, static_ok=%v, enrich_pending=%v); skipping git pull and regenerating.\n",
+				status.LocalHead, prevBuildSuccess, wikiComplete, staticComplete, enrichmentPending)
 			logBuf.WriteString(regenMsg)
 			log.Printf("[build][%s] %s", repo.ID, strings.TrimSpace(regenMsg))
 			_ = s.db.UpdateBuildLog(buildID, logBuf.String(), "")

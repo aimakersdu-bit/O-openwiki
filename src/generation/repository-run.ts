@@ -633,7 +633,12 @@ export async function beginRepositoryRun(
  * DeepAgents' filesystem backends (see #765).
  */
 function isNotFoundBackendError(error: string): boolean {
-  return error === "file_not_found" || error.includes("not found");
+  return (
+    error === "file_not_found" ||
+    error.includes("not found") ||
+    error.includes("ENOENT") ||
+    error.includes("no such file or directory")
+  );
 }
 
 /**

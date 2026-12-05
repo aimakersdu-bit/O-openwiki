@@ -218,9 +218,10 @@ func (p *BuildPipeline) ExecuteWithMode(ctx context.Context, repo *db.Repo, forc
 
 			wikiComplete := p.builder.IsWikiComplete(repo.WikiDir)
 			staticComplete := p.builder.IsStaticOutputComplete(repo.ID)
+			enrichmentPending := p.builder.IsWikiEnrichmentPending(repo.WikiDir)
 
-			// 只有在非强制构建、上一次构建完全成功、Wiki完整且静态资源齐全时，才安全跳过
-			if prevBuildSuccess && wikiComplete && staticComplete {
+			// 只有在非强制构建、上一次构建完全成功、Wiki与静态资源齐全、且不存在待细化子页时，才安全跳过
+			if CanSkipUnchangedBuild(prevBuildSuccess, wikiComplete, staticComplete, enrichmentPending) {
 				msg := fmt.Sprintf("No updates detected (HEAD=%s), previous build (%d) succeeded, and build output is complete. Skipping wiki generation (0 tokens).\n", status.LocalHead, latestFinishedID)
 				logBuf.WriteString(msg)
 				log.Printf("[pipeline][%s] %s", repo.ID, strings.TrimSpace(msg))
@@ -259,6 +260,8 @@ func (p *BuildPipeline) ExecuteWithMode(ctx context.Context, repo *db.Repo, forc
 				reason = "wiki documentation is incomplete"
 			} else if !staticComplete {
 				reason = "static output assets are missing or incomplete"
+			} else if enrichmentPending {
+				reason = "wiki has deferred/interrupted detail pages awaiting incremental enrichment"
 			}
 
 			regenMsg := fmt.Sprintf("No git updates (HEAD=%s), but %s (wiki_complete=%v, static_complete=%v); skipping redundant git pull (idempotent) and proceeding to build phase.\n",
@@ -366,8 +369,8 @@ func (p *BuildPipeline) ExecuteWithMode(ctx context.Context, repo *db.Repo, forc
 		onProgress(finalStatus, 1.0, fullLog)
 	}
 
-	log.Printf("[pipeline][%s] Build %d finished: status=%s, duration=%ds, prompt_tokens=%d, completion_tokens=%d, total_tokens=%d, retries=%d",
-		repo.ID, buildID, finalStatus, durationSec, promptTokens, completionTokens, totalTokens, retries)
+	log.Printf("[pipeline][%s] Build %d finished: status=%s, partial=%v, duration=%ds, prompt_tokens=%d, completion_tokens=%d, total_tokens=%d, retries=%d",
+		repo.ID, buildID, finalStatus, buildRes.Partial, durationSec, promptTokens, completionTokens, totalTokens, retries)
 
 	return &PipelineResult{
 		Success:            buildRes.Success,
@@ -381,6 +384,12 @@ func (p *BuildPipeline) ExecuteWithMode(ctx context.Context, repo *db.Repo, forc
 		DurationSec:        durationSec,
 		GitHead:            buildRes.GitHead,
 	}, nil
+}
+
+// CanSkipUnchangedBuild returns true only when no git updates exist, prior build succeeded,
+// wiki & static outputs are complete, and no deferred subpages await enrichment.
+func CanSkipUnchangedBuild(prevBuildSuccess, wikiComplete, staticComplete, enrichmentPending bool) bool {
+	return prevBuildSuccess && wikiComplete && staticComplete && !enrichmentPending
 }
 
 func (p *BuildPipeline) finishBuild(buildID int64, status, buildLog, buildErr string) {

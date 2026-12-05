@@ -57,6 +57,9 @@ if [ ! -f /app/config.json ]; then
   "db_auto_migrate": true,
   "max_concurrent_qa": 5,
   "qa_timeout_sec": 600,
+  "qa_idle_timeout_sec": 1800,
+  "qa_max_active_workers": 4,
+  "qa_node_max_old_space_mb": 1024,
   "default_language": "zh-CN"
 }
 EOF

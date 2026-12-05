@@ -303,3 +303,21 @@ exit 0
 		t.Fatalf("Case C: expected log to mention static assets incomplete, got:\n%s", resC.Log)
 	}
 }
+
+func TestShouldSkipUnchangedRepoRequiresEnrichmentComplete(t *testing.T) {
+	wikiDir := t.TempDir()
+	staticDir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(wikiDir, "quickstart.md"), []byte(strings.Repeat("framework doc content ", 10)), 0o644)
+	_ = os.WriteFile(filepath.Join(staticDir, "index.html"), []byte("<html>ok</html>"), 0o644)
+	_ = os.WriteFile(filepath.Join(staticDir, "graph.json"), []byte(`{"nodes":[{"id":"quickstart"}]}`), 0o644)
+
+	_ = os.WriteFile(filepath.Join(wikiDir, ".last-update.json"), []byte(`{"status":"interrupted"}`), 0o644)
+	if scheduler.CanSkipUnchangedBuild(true, true, true, scheduler.IsWikiEnrichmentPending(wikiDir)) {
+		t.Fatalf("expected unchanged repo with interrupted wiki NOT to skip")
+	}
+
+	_ = os.WriteFile(filepath.Join(wikiDir, ".last-update.json"), []byte(`{"status":"complete"}`), 0o644)
+	if !scheduler.CanSkipUnchangedBuild(true, true, true, scheduler.IsWikiEnrichmentPending(wikiDir)) {
+		t.Fatalf("expected unchanged repo with complete wiki to skip")
+	}
+}

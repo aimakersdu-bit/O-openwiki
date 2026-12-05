@@ -1583,3 +1583,54 @@ export function isValidModelId(value: string): boolean {
 // hardcoded here; re-exported so existing importers of `OPENWIKI_VERSION` are
 // unchanged.
 export { OPENWIKI_VERSION } from "../version.js";
+
+/**
+ * When enabled, orders `/openwiki/quickstart.md` and shallow top-level framework
+ * pages ahead of deep detail pages so partial runs still yield a usable wiki skeleton.
+ */
+export function resolveSkeletonFirst(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  const raw = env.OPENWIKI_SKELETON_FIRST?.trim().toLowerCase();
+  return raw === "1" || raw === "true" || raw === "yes";
+}
+
+/**
+ * Per-page worker timeout in milliseconds (`OPENWIKI_PAGE_TIMEOUT_SEC`, default 600s; <=0 disables).
+ */
+export function resolvePageTimeoutMs(
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  const raw = env.OPENWIKI_PAGE_TIMEOUT_SEC?.trim();
+  if (!raw) return 600_000;
+  const sec = Number.parseInt(raw, 10);
+  if (!Number.isFinite(sec) || sec <= 0) return 0;
+  return sec * 1000;
+}
+
+/**
+ * Soft run-level time budget in milliseconds (`OPENWIKI_RUN_SOFT_BUDGET_SEC`, 0 = disabled).
+ * Once exceeded (after at least 1 page completes), remaining pending pages are gracefully deferred.
+ */
+export function resolveRunSoftBudgetMs(
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  const raw = env.OPENWIKI_RUN_SOFT_BUDGET_SEC?.trim();
+  if (!raw) return 0;
+  const sec = Number.parseInt(raw, 10);
+  if (!Number.isFinite(sec) || sec <= 0) return 0;
+  return sec * 1000;
+}
+
+/**
+ * Optional cap on pages generated in a single pass (`OPENWIKI_MAX_PAGES_PER_RUN`, 0 = unlimited).
+ */
+export function resolveMaxPagesPerRun(
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  const raw = env.OPENWIKI_MAX_PAGES_PER_RUN?.trim();
+  if (!raw) return 0;
+  const count = Number.parseInt(raw, 10);
+  if (!Number.isFinite(count) || count <= 0) return 0;
+  return count;
+}

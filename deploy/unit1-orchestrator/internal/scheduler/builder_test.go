@@ -812,3 +812,118 @@ func TestCreateOpenWikiCmdWithHome_RespectsExplicitStabilityOverrides(t *testing
 		t.Fatalf("expected explicit OPENWIKI_SCAN_EXCLUDE_DIRS=node_modules,dist, got %q", got)
 	}
 }
+
+func TestWikiEnrichmentPendingAndSalvageDetection(t *testing.T) {
+	wikiDir := t.TempDir()
+	if HasSalvageableWikiDocs(wikiDir) {
+		t.Fatalf("empty dir should not be salvageable")
+	}
+
+	content := "# Quickstart\n\n" + strings.Repeat("Repository architecture summary and entry points. ", 4)
+	if err := os.WriteFile(filepath.Join(wikiDir, "quickstart.md"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !HasSalvageableWikiDocs(wikiDir) {
+		t.Fatalf("expected dir with substantial quickstart.md to be salvageable")
+	}
+	if !IsWikiEnrichmentPending(wikiDir) {
+		t.Fatalf("expected enrichment pending when .last-update.json is absent")
+	}
+
+	_ = os.WriteFile(filepath.Join(wikiDir, ".last-update.json"), []byte(`{"status":"interrupted","mode":"init"}`), 0o644)
+	if !IsWikiEnrichmentPending(wikiDir) {
+		t.Fatalf("expected enrichment pending when status is interrupted")
+	}
+
+	_ = os.WriteFile(filepath.Join(wikiDir, ".last-update.json"), []byte(`{"status":"complete","mode":"update"}`), 0o644)
+	if IsWikiEnrichmentPending(wikiDir) {
+		t.Fatalf("expected enrichment NOT pending when status is complete")
+	}
+}
+
+func TestBuildRepoSalvagesFrameworkDocsWhenInitExitsNonZero(t *testing.T) {
+	tmpDir := t.TempDir()
+	repoDir := filepath.Join(tmpDir, "repo-partial")
+	wikiDir := filepath.Join(repoDir, "openwiki")
+	staticDir := filepath.Join(tmpDir, "static")
+	_ = os.MkdirAll(repoDir, 0o755)
+
+	fakeCLI := filepath.Join(tmpDir, "fake-openwiki.sh")
+	script := `#!/usr/bin/env bash
+mkdir -p openwiki
+cat << 'EOF' > openwiki/quickstart.md
+# Quickstart Framework
+This repository provides core payment clearing services, routing gateways, ledger reconciliation, and settlement pipelines.
+EOF
+echo "Simulated subpage failure after framework written" >&2
+exit 1
+`
+	if err := os.WriteFile(fakeCLI, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	b := NewBuilder(fakeCLI, filepath.Join(tmpDir, "vendor"), filepath.Join(tmpDir, "dist"), staticDir, "zh-CN")
+	res := b.BuildRepoWithModeCtx(context.Background(), 0, "repo-partial", repoDir, wikiDir, BuildModeFull)
+	if !res.Success {
+		t.Fatalf("expected BuildRepo to salvage framework docs and succeed, got error: %s", res.Error)
+	}
+	if !res.Partial {
+		t.Fatalf("expected res.Partial=true when salvaged from non-zero init")
+	}
+	if !IsWikiEnrichmentPending(wikiDir) {
+		t.Fatalf("expected salvaged wiki to be marked enrichment pending for nightly update")
+	}
+}
+
+func TestBuilderHotReloadProgressiveGuardrails(t *testing.T) {
+	b := NewBuilder("openwiki", "", "", t.TempDir(), "zh-CN")
+	b.SetProgressiveGuardrails(false, 420, 1500, 8)
+
+	cmd := b.createOpenWikiCmdWithHome(1, t.TempDir(), t.TempDir(), "code", "--init", "--print")
+	if got, _ := envLookup(cmd.Env, "OPENWIKI_SKELETON_FIRST"); got != "false" {
+		t.Fatalf("expected OPENWIKI_SKELETON_FIRST=false, got %q", got)
+	}
+	if got, _ := envLookup(cmd.Env, "OPENWIKI_PAGE_TIMEOUT_SEC"); got != "420" {
+		t.Fatalf("expected OPENWIKI_PAGE_TIMEOUT_SEC=420, got %q", got)
+	}
+	if got, _ := envLookup(cmd.Env, "OPENWIKI_RUN_SOFT_BUDGET_SEC"); got != "1500" {
+		t.Fatalf("expected OPENWIKI_RUN_SOFT_BUDGET_SEC=1500, got %q", got)
+	}
+	if got, _ := envLookup(cmd.Env, "OPENWIKI_MAX_PAGES_PER_RUN"); got != "8" {
+		t.Fatalf("expected OPENWIKI_MAX_PAGES_PER_RUN=8, got %q", got)
+	}
+}
+
+func TestHasInterruptedInitRunResumesInitInsteadOfUpdate(t *testing.T) {
+	tmpDir := t.TempDir()
+	repoDir := filepath.Join(tmpDir, "repo-resume-init")
+	wikiDir := filepath.Join(repoDir, "openwiki")
+	staticDir := filepath.Join(tmpDir, "static")
+	_ = os.MkdirAll(wikiDir, 0o755)
+
+	// Simulate salvaged framework doc + leftover .run.json from a killed init run
+	_ = os.WriteFile(filepath.Join(wikiDir, "quickstart.md"), []byte(strings.Repeat("framework summary ", 10)), 0o644)
+	_ = os.WriteFile(filepath.Join(wikiDir, ".last-update.json"), []byte(`{"status":"interrupted","mode":"init"}`), 0o644)
+	_ = os.WriteFile(filepath.Join(wikiDir, ".run.json"), []byte(`{"mode":"init","phase":"generating"}`), 0o644)
+
+	if !HasInterruptedInitRun(wikiDir) {
+		t.Fatalf("expected HasInterruptedInitRun=true when .run.json has mode=init")
+	}
+
+	argsLog := filepath.Join(tmpDir, "args.txt")
+	fakeCLI := filepath.Join(tmpDir, "fake-openwiki.sh")
+	script := "#!/usr/bin/env bash\necho \"$@\" > \"" + argsLog + "\"\nrm -f openwiki/.run.json\necho '{\"status\":\"complete\",\"mode\":\"init\"}' > openwiki/.last-update.json\nexit 0\n"
+	if err := os.WriteFile(fakeCLI, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	b := NewBuilder(fakeCLI, filepath.Join(tmpDir, "vendor"), filepath.Join(tmpDir, "dist"), staticDir, "zh-CN")
+	res := b.BuildRepoWithModeCtx(context.Background(), 0, "repo-resume-init", repoDir, wikiDir, BuildModeFull)
+	if !res.Success {
+		t.Fatalf("expected resumed init build to succeed, got error: %s", res.Error)
+	}
+	invokedArgs, _ := os.ReadFile(argsLog)
+	if !strings.Contains(string(invokedArgs), "--init") {
+		t.Fatalf("expected builder to resume with --init when .run.json has mode=init, got args: %q", string(invokedArgs))
+	}
+}

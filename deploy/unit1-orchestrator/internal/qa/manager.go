@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/openwiki/orchestrator/internal/db"
@@ -56,23 +57,53 @@ func BuildSocketPath(socketDir, prefix, id string) string {
 	return prefixPart + safeID[:avail] + suffix
 }
 
+const (
+	defaultQANodeMaxOldSpaceMB = 1024
+	defaultQAMaxActiveWorkers  = 4
+	defaultQAScanExcludeDirs   = ".git,node_modules,.pnpm-store,.hg,.svn,dist,build,target,deploy,.next,.nuxt,.venv,venv,__pycache__"
+)
+
 // WorkerProcess represents an active repository QA daemon process.
 type WorkerProcess struct {
 	RepoID     string
 	SocketPath string
 	Cmd        *exec.Cmd
 	CreatedAt  time.Time
+	LastUsedAt time.Time
+	InFlight   int
+}
+
+// WorkerStat summarizes one resident QA worker daemon for observability.
+type WorkerStat struct {
+	Key        string    `json:"key"`
+	PID        int       `json:"pid"`
+	InFlight   int       `json:"in_flight"`
+	CreatedAt  time.Time `json:"created_at"`
+	LastUsedAt time.Time `json:"last_used_at"`
+}
+
+// ManagerStats summarizes active QA worker daemons and configured memory guardrails.
+type ManagerStats struct {
+	ActiveCount     int          `json:"active_count"`
+	MaxWorkers      int          `json:"max_workers"`
+	NodeMaxOldSpace int          `json:"node_max_old_space_mb"`
+	IdleTimeoutSec  int          `json:"idle_timeout_sec"`
+	Workers         []WorkerStat `json:"workers"`
 }
 
 // Manager manages lifecycle, Unix Domain Sockets, and request routing for repository Worker daemons.
 type Manager struct {
-	mu           sync.Mutex
-	workers      map[string]*WorkerProcess
-	daemonScript string
-	socketDir    string
-	idleTimeout  int
-	distDir      string
-	transport    http.RoundTripper
+	mu              sync.Mutex
+	workers         map[string]*WorkerProcess
+	daemonScript    string
+	socketDir       string
+	idleTimeout     int
+	distDir         string
+	maxWorkers      int
+	nodeMaxOldSpace int
+	llmBaseURL      string
+	openwikiModel   string
+	transport       http.RoundTripper
 }
 
 // SetTransport allows injecting a custom HTTP transport (e.g. for mock testing without real UDS).
@@ -82,23 +113,84 @@ func (m *Manager) SetTransport(tr http.RoundTripper) {
 	m.transport = tr
 }
 
+// SetMaxActiveWorkers configures the LRU cap of resident QA daemon processes (0 = unlimited).
+func (m *Manager) SetMaxActiveWorkers(n int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.maxWorkers = n
+}
+
+// SetNodeMaxOldSpaceMB configures V8 --max-old-space-size in MB for qa-daemon processes (0 = unlimited).
+func (m *Manager) SetNodeMaxOldSpaceMB(mb int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.nodeMaxOldSpace = mb
+}
+
+// SetIdleTimeoutSec configures idle timeout in seconds for newly spawned qa-daemon processes.
+func (m *Manager) SetIdleTimeoutSec(sec int) {
+	if sec <= 0 {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.idleTimeout = sec
+}
+
+// SetLLMConfig configures the internal LLMProxy base URL and model ID for qa-daemon processes.
+func (m *Manager) SetLLMConfig(baseURL, model string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.llmBaseURL = strings.TrimSuffix(strings.TrimSpace(baseURL), "/")
+	m.openwikiModel = strings.TrimSpace(model)
+}
+
+// Stats returns a snapshot of currently resident QA worker processes and guardrail limits.
+func (m *Manager) Stats() ManagerStats {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	list := make([]WorkerStat, 0, len(m.workers))
+	for k, wp := range m.workers {
+		pid := 0
+		if wp.Cmd != nil && wp.Cmd.Process != nil {
+			pid = wp.Cmd.Process.Pid
+		}
+		list = append(list, WorkerStat{
+			Key:        k,
+			PID:        pid,
+			InFlight:   wp.InFlight,
+			CreatedAt:  wp.CreatedAt,
+			LastUsedAt: wp.LastUsedAt,
+		})
+	}
+	return ManagerStats{
+		ActiveCount:     len(list),
+		MaxWorkers:      m.maxWorkers,
+		NodeMaxOldSpace: m.nodeMaxOldSpace,
+		IdleTimeoutSec:  m.idleTimeout,
+		Workers:         list,
+	}
+}
+
 // NewManager creates a new repository worker daemon manager.
 func NewManager(daemonScript, socketDir string, idleTimeoutSec int, distDir string) *Manager {
 	if socketDir == "" {
 		socketDir = os.TempDir()
 	}
 	if idleTimeoutSec <= 0 {
-		idleTimeoutSec = 7200 // default 2 hours
+		idleTimeoutSec = 1800 // default 30 minutes
 	}
 	if daemonScript == "" {
 		daemonScript = "scripts/qa-daemon.js"
 	}
 	return &Manager{
-		workers:      make(map[string]*WorkerProcess),
-		daemonScript: daemonScript,
-		socketDir:    socketDir,
-		idleTimeout:  idleTimeoutSec,
-		distDir:      distDir,
+		workers:         make(map[string]*WorkerProcess),
+		daemonScript:    daemonScript,
+		socketDir:       socketDir,
+		idleTimeout:     idleTimeoutSec,
+		distDir:         distDir,
+		maxWorkers:      defaultQAMaxActiveWorkers,
+		nodeMaxOldSpace: defaultQANodeMaxOldSpaceMB,
 	}
 }
 
@@ -219,7 +311,54 @@ func upsertWorkerEnv(env []string, key, value string) []string {
 	return append(env, prefix+value)
 }
 
+func setWorkerEnvIfUnset(env []string, key, value string) []string {
+	prefix := key + "="
+	for i, e := range env {
+		if strings.HasPrefix(e, prefix) {
+			if strings.TrimSpace(strings.TrimPrefix(e, prefix)) == "" {
+				env[i] = prefix + value
+			}
+			return env
+		}
+	}
+	return append(env, prefix+value)
+}
+
+func appendWorkerNodeOptions(env []string, flags ...string) []string {
+	existing := ""
+	for _, e := range env {
+		if strings.HasPrefix(e, "NODE_OPTIONS=") {
+			existing = strings.TrimSpace(strings.TrimPrefix(e, "NODE_OPTIONS="))
+			break
+		}
+	}
+	parts := make([]string, 0, len(flags)+1)
+	if existing != "" {
+		parts = append(parts, existing)
+	}
+	for _, flag := range flags {
+		flag = strings.TrimSpace(flag)
+		if flag == "" {
+			continue
+		}
+		if strings.HasPrefix(flag, "--max-old-space-size=") && strings.Contains(existing, "--max-old-space-size=") {
+			continue
+		}
+		if !strings.Contains(existing, flag) {
+			parts = append(parts, flag)
+		}
+	}
+	if len(parts) == 0 {
+		return env
+	}
+	return upsertWorkerEnv(env, "NODE_OPTIONS", strings.Join(parts, " "))
+}
+
 func buildWorkerEnv(distDir, workerHome string) []string {
+	return buildWorkerEnvWithOptions(distDir, workerHome, defaultQANodeMaxOldSpaceMB, "", "")
+}
+
+func buildWorkerEnvWithOptions(distDir, workerHome string, maxOldSpaceMB int, llmBaseURL, openwikiModel string) []string {
 	env := os.Environ()
 	hasPath := false
 	for i, e := range env {
@@ -239,7 +378,78 @@ func buildWorkerEnv(distDir, workerHome string) []string {
 		env = upsertWorkerEnv(env, "OPENWIKI_HOME", workerHome)
 		env = upsertWorkerEnv(env, "OPENWIKI_CONFIG_DIR", workerHome)
 	}
+	if maxOldSpaceMB > 0 {
+		env = appendWorkerNodeOptions(env, fmt.Sprintf("--max-old-space-size=%d", maxOldSpaceMB))
+	}
+	if openwikiModel != "" {
+		env = setWorkerEnvIfUnset(env, "OPENWIKI_MODEL_ID", openwikiModel)
+	}
+	if llmBaseURL != "" {
+		env = upsertWorkerEnv(env, "OPENAI_BASE_URL", llmBaseURL)
+		env = upsertWorkerEnv(env, "OPENAI_COMPATIBLE_BASE_URL", llmBaseURL)
+		env = setWorkerEnvIfUnset(env, "OPENWIKI_PROVIDER", "openai-compatible")
+		env = setWorkerEnvIfUnset(env, "OPENWIKI_OPENAI_COMPATIBLE_STREAMING", "true")
+	}
+	env = setWorkerEnvIfUnset(env, "OPENWIKI_TELEMETRY_DISABLED", "1")
+	env = setWorkerEnvIfUnset(env, "OPENWIKI_SUMMARY_TRIGGER_TOKENS", "75000")
+	env = setWorkerEnvIfUnset(env, "OPENWIKI_SUMMARY_KEEP_TOKENS", "15000")
+	env = setWorkerEnvIfUnset(env, "OPENWIKI_RECURSION_LIMIT", "200")
+	env = setWorkerEnvIfUnset(env, "OPENWIKI_SCAN_EXCLUDE_DIRS", defaultQAScanExcludeDirs)
 	return env
+}
+
+// evictLRUIfNeededLocked frees one slot by terminating the least-recently-used idle worker.
+// Caller must hold m.mu.
+func (m *Manager) evictLRUIfNeededLocked() error {
+	if m.maxWorkers <= 0 {
+		return nil
+	}
+	for k, wp := range m.workers {
+		if !m.isWorkerAlive(wp) {
+			m.cleanupWorker(wp)
+			delete(m.workers, k)
+		}
+	}
+	for len(m.workers) >= m.maxWorkers {
+		var victimKey string
+		var victim *WorkerProcess
+		for k, wp := range m.workers {
+			if wp.InFlight > 0 {
+				continue
+			}
+			if victim == nil || wp.LastUsedAt.Before(victim.LastUsedAt) {
+				victimKey = k
+				victim = wp
+			}
+		}
+		if victim == nil {
+			return fmt.Errorf("qa worker capacity full (%d/%d workers currently busy); please retry shortly", len(m.workers), m.maxWorkers)
+		}
+		log.Printf("[QA-Manager] LRU evicting idle worker %s (last_used=%s)", victimKey, victim.LastUsedAt.Format(time.RFC3339))
+		m.cleanupWorker(victim)
+		delete(m.workers, victimKey)
+	}
+	return nil
+}
+
+func (m *Manager) acquireWorker(ctx context.Context, repo *db.Repo) (*WorkerProcess, error) {
+	return m.getOrStartWorker(ctx, repo)
+}
+
+func (m *Manager) acquireProjectWorker(ctx context.Context, proj *db.Project) (*WorkerProcess, error) {
+	return m.getOrStartProjectWorker(ctx, proj)
+}
+
+func (m *Manager) releaseWorker(wp *WorkerProcess) {
+	if wp == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if wp.InFlight > 0 {
+		wp.InFlight--
+	}
+	wp.LastUsedAt = time.Now()
 }
 
 // getOrStartWorker returns an active, healthy worker for repo, or launches a new one.
@@ -247,9 +457,12 @@ func (m *Manager) getOrStartWorker(ctx context.Context, repo *db.Repo) (*WorkerP
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	now := time.Now()
 	// Check if existing worker is still running and healthy
 	if wp, ok := m.workers[repo.ID]; ok {
 		if m.isWorkerAlive(wp) {
+			wp.InFlight++
+			wp.LastUsedAt = now
 			return wp, nil
 		}
 		// Worker is dead or unhealthy, clean up
@@ -257,11 +470,17 @@ func (m *Manager) getOrStartWorker(ctx context.Context, repo *db.Repo) (*WorkerP
 		delete(m.workers, repo.ID)
 	}
 
+	if err := m.evictLRUIfNeededLocked(); err != nil {
+		return nil, err
+	}
+
 	if m.transport != nil {
 		wp := &WorkerProcess{
 			RepoID:     repo.ID,
 			SocketPath: BuildSocketPath(m.socketDir, "mock", repo.ID),
-			CreatedAt:  time.Now(),
+			CreatedAt:  now,
+			LastUsedAt: now,
+			InFlight:   1,
 		}
 		m.workers[repo.ID] = wp
 		return wp, nil
@@ -299,7 +518,7 @@ func (m *Manager) getOrStartWorker(ctx context.Context, repo *db.Repo) (*WorkerP
 	if err != nil {
 		log.Printf("[QA-Manager] Warning: failed to prepare isolated QA home for repo %s: %v", repo.ID, err)
 	}
-	cmd.Env = buildWorkerEnv(m.distDir, workerHome)
+	cmd.Env = buildWorkerEnvWithOptions(m.distDir, workerHome, m.nodeMaxOldSpace, m.llmBaseURL, m.openwikiModel)
 
 	// Capture stderr for debugging
 	var stderrBuf bytes.Buffer
@@ -314,7 +533,9 @@ func (m *Manager) getOrStartWorker(ctx context.Context, repo *db.Repo) (*WorkerP
 		RepoID:     repo.ID,
 		SocketPath: socketPath,
 		Cmd:        cmd,
-		CreatedAt:  time.Now(),
+		CreatedAt:  now,
+		LastUsedAt: now,
+		InFlight:   1,
 	}
 
 	// Wait for UDS to become available (cold boot of large ESM modules can take 6-8s)
@@ -363,8 +584,8 @@ func (m *Manager) isWorkerAlive(wp *WorkerProcess) bool {
 	if wp.Cmd == nil || wp.Cmd.Process == nil {
 		return false
 	}
-	// Check if process has exited
-	if err := wp.Cmd.Process.Signal(os.Signal(nil)); err != nil {
+	// Check if process is still alive (POSIX signal 0; note os.Signal(nil) always fails on Linux)
+	if err := wp.Cmd.Process.Signal(syscall.Signal(0)); err != nil {
 		return false
 	}
 	// Verify socket can be dialed
@@ -411,7 +632,7 @@ func (m *Manager) StreamChat(ctx context.Context, repo *db.Repo, userID string, 
 
 	// Attempt up to 2 times (in case worker died right as request arrived)
 	for attempt := 0; attempt < 2; attempt++ {
-		wp, err = m.getOrStartWorker(ctx, repo)
+		wp, err = m.acquireWorker(ctx, repo)
 		if err == nil {
 			break
 		}
@@ -425,6 +646,7 @@ func (m *Manager) StreamChat(ctx context.Context, repo *db.Repo, userID string, 
 		_ = db.RecordQASession(sessionID, repo.ID, userID, question, "Error: "+errMsg)
 		return fmt.Errorf("%s", errMsg)
 	}
+	defer m.releaseWorker(wp)
 
 	// Create HTTP client over Unix Domain Socket or mock transport
 	var client *http.Client
@@ -557,21 +779,30 @@ func (m *Manager) getOrStartProjectWorker(ctx context.Context, proj *db.Project)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	now := time.Now()
 	workerKey := "proj:" + proj.ID
 
 	if wp, ok := m.workers[workerKey]; ok {
 		if m.isWorkerAlive(wp) {
+			wp.InFlight++
+			wp.LastUsedAt = now
 			return wp, nil
 		}
 		m.cleanupWorker(wp)
 		delete(m.workers, workerKey)
 	}
 
+	if err := m.evictLRUIfNeededLocked(); err != nil {
+		return nil, err
+	}
+
 	if m.transport != nil {
 		wp := &WorkerProcess{
 			RepoID:     workerKey,
 			SocketPath: BuildSocketPath(m.socketDir, "mock-proj", proj.ID),
-			CreatedAt:  time.Now(),
+			CreatedAt:  now,
+			LastUsedAt: now,
+			InFlight:   1,
 		}
 		m.workers[workerKey] = wp
 		return wp, nil
@@ -606,7 +837,7 @@ func (m *Manager) getOrStartProjectWorker(ctx context.Context, proj *db.Project)
 	if err != nil {
 		log.Printf("[QA-Manager] Warning: failed to prepare isolated QA home for project %s: %v", proj.ID, err)
 	}
-	cmd.Env = buildWorkerEnv(m.distDir, workerHome)
+	cmd.Env = buildWorkerEnvWithOptions(m.distDir, workerHome, m.nodeMaxOldSpace, m.llmBaseURL, m.openwikiModel)
 
 	var stderrBuf bytes.Buffer
 	cmd.Stderr = &stderrBuf
@@ -620,7 +851,9 @@ func (m *Manager) getOrStartProjectWorker(ctx context.Context, proj *db.Project)
 		RepoID:     workerKey,
 		SocketPath: socketPath,
 		Cmd:        cmd,
-		CreatedAt:  time.Now(),
+		CreatedAt:  now,
+		LastUsedAt: now,
+		InFlight:   1,
 	}
 	m.workers[workerKey] = wp
 
@@ -640,7 +873,7 @@ func (m *Manager) StreamProjectChat(ctx context.Context, proj *db.Project, userI
 	var err error
 
 	for attempt := 0; attempt < 2; attempt++ {
-		wp, err = m.getOrStartProjectWorker(ctx, proj)
+		wp, err = m.acquireProjectWorker(ctx, proj)
 		if err == nil {
 			break
 		}
@@ -654,6 +887,7 @@ func (m *Manager) StreamProjectChat(ctx context.Context, proj *db.Project, userI
 		_ = db.RecordProjectQASession(sessionID, proj.ID, userID, question, "Error: "+errMsg)
 		return fmt.Errorf("%s", errMsg)
 	}
+	defer m.releaseWorker(wp)
 
 	var client *http.Client
 	if m.transport != nil {

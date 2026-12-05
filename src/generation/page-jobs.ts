@@ -10,6 +10,7 @@ import type {
   InspectedClaim,
 } from "../claims/brains/code/types.js";
 import type { ClaimOperation } from "../claims/core/types.js";
+import { resolveSkeletonFirst } from "../config/constants.js";
 import { RepositoryRunError } from "./errors.js";
 import type {
   PageJob,
@@ -188,11 +189,26 @@ export function createRepositoryPlan(
     );
   }
 
-  // Quickstart is the synthesis/navigation page; generate it after domain pages.
+  // When OPENWIKI_SKELETON_FIRST=true, generate quickstart and shallow framework pages first
+  // so partial runs still publish a navigable skeleton; otherwise keep quickstart last.
+  const skeletonFirst = resolveSkeletonFirst();
   pages.sort((left, right) => {
     const leftQuickstart = left.path === "/openwiki/quickstart.md";
     const rightQuickstart = right.path === "/openwiki/quickstart.md";
-    if (leftQuickstart !== rightQuickstart) return leftQuickstart ? 1 : -1;
+    if (leftQuickstart !== rightQuickstart) {
+      return skeletonFirst
+        ? leftQuickstart
+          ? -1
+          : 1
+        : leftQuickstart
+          ? 1
+          : -1;
+    }
+    if (skeletonFirst) {
+      const leftDepth = left.path.split("/").length;
+      const rightDepth = right.path.split("/").length;
+      if (leftDepth !== rightDepth) return leftDepth - rightDepth;
+    }
     return compareCodeUnits(left.path, right.path);
   });
 

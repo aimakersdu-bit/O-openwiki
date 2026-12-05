@@ -35,11 +35,13 @@ type Config struct {
 	LLMProxyMaxRetries int    `json:"llm_proxy_max_retries"` // Max retry attempts in LLMProxy on 429/502/503/504/timeout (default 6)
 
 	// QA settings
-	MaxConcurrentQA  int    `json:"max_concurrent_qa"`   // max concurrent chat processes
-	QATimeoutSec     int    `json:"qa_timeout_sec"`      // timeout per chat request in seconds
-	QADaemonScript   string `json:"qa_daemon_script"`    // path to qa-daemon.js
-	QASocketDir      string `json:"qa_socket_dir"`       // directory for Unix Domain Sockets
-	QAIdleTimeoutSec int    `json:"qa_idle_timeout_sec"` // idle timeout before worker auto-exits
+	MaxConcurrentQA     int    `json:"max_concurrent_qa"`        // max concurrent chat processes
+	QATimeoutSec        int    `json:"qa_timeout_sec"`           // timeout per chat request in seconds
+	QADaemonScript      string `json:"qa_daemon_script"`         // path to qa-daemon.js
+	QASocketDir         string `json:"qa_socket_dir"`            // directory for Unix Domain Sockets
+	QAIdleTimeoutSec    int    `json:"qa_idle_timeout_sec"`      // idle timeout before worker auto-exits (default 1800)
+	QAMaxActiveWorkers  int    `json:"qa_max_active_workers"`    // max resident qa-daemon processes (0 = unlimited, default 4)
+	QANodeMaxOldSpaceMB int    `json:"qa_node_max_old_space_mb"` // V8 --max-old-space-size in MB for qa-daemon (0 = unlimited, default 1024)
 
 	// Language settings
 	DefaultLanguage string `json:"default_language"` // default language tag for init/update/chat (e.g. "zh-CN")
@@ -73,11 +75,13 @@ func DefaultConfig() *Config {
 		DBAutoMigrate:      true,
 		LLMTimeoutSec:      600,
 		LLMProxyMaxRetries: 6,
-		MaxConcurrentQA:    5,
-		QATimeoutSec:     600,
-		QADaemonScript:   "scripts/qa-daemon.js",
-		QASocketDir:      os.TempDir(),
-		QAIdleTimeoutSec: 7200,
+		MaxConcurrentQA:     5,
+		QATimeoutSec:        600,
+		QADaemonScript:      "scripts/qa-daemon.js",
+		QASocketDir:         os.TempDir(),
+		QAIdleTimeoutSec:    1800,
+		QAMaxActiveWorkers:  4,
+		QANodeMaxOldSpaceMB: 1024,
 		DefaultLanguage:  "zh-CN",
 		HMACSecret:       "openwiki-hmac-shared-secret",
 	}
@@ -188,6 +192,21 @@ func overrideEnv(cfg *Config) {
 	if envRetries := os.Getenv("LLM_PROXY_MAX_RETRIES"); envRetries != "" {
 		if n, err := strconv.Atoi(envRetries); err == nil && n >= 0 {
 			cfg.LLMProxyMaxRetries = n
+		}
+	}
+	if envIdle := os.Getenv("QA_IDLE_TIMEOUT_SEC"); envIdle != "" {
+		if sec, err := strconv.Atoi(envIdle); err == nil && sec > 0 {
+			cfg.QAIdleTimeoutSec = sec
+		}
+	}
+	if envMaxWorkers := os.Getenv("QA_MAX_ACTIVE_WORKERS"); envMaxWorkers != "" {
+		if n, err := strconv.Atoi(envMaxWorkers); err == nil && n >= 0 {
+			cfg.QAMaxActiveWorkers = n
+		}
+	}
+	if envMaxMem := os.Getenv("QA_NODE_MAX_OLD_SPACE_MB"); envMaxMem != "" {
+		if mb, err := strconv.Atoi(envMaxMem); err == nil && mb >= 0 {
+			cfg.QANodeMaxOldSpaceMB = mb
 		}
 	}
 

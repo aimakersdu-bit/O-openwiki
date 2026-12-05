@@ -26,7 +26,21 @@
 
 ---
 
-### 2. 其它专项计划
+### 2. 内存治理缩容与去单点高可用架构演进（2026-12-05 定稿）
+
+总体架构评审与设计规范：
+👉 **[2026-12-05-memory-downsizing-and-ha-architecture-design.md](../specs/2026-12-05-memory-downsizing-and-ha-architecture-design.md)**
+
+拆分为两份可独立实施的计划文档：
+
+| 阶段 | 文件名 | 目标规格变化 | 核心内容 |
+| :--- | :--- | :--- | :--- |
+| **Plan 1** | [2026-12-05-plan1-qa-memory-guardrails-and-downsizing.md](2026-12-05-plan1-qa-memory-guardrails-and-downsizing.md) | 24c48g → **8c16g**（单机止血 + 提成功率） | **Part A**：补齐 `qa.Manager` / `qa-daemon.js` V8 堆上限（1024MB）、v0.9.0 上下文收敛、LLMProxy 路由、InFlight 安全 LRU 淘汰（上限 4）、TTL 7200s→1800s 与 `/api/qa/workers` 监控；**Part B**：渐进式框架优先编译（`OPENWIKI_SKELETON_FIRST`）、单页超时与整次软预算优雅跳过、`--init` 框架抢救静态化发布，以及夜间增量自动细化（修复 `status: "interrupted"` 误跳过） |
+| **Plan 2** | [2026-12-05-plan2-ha-control-plane-and-distributed-workers.md](2026-12-05-plan2-ha-control-plane-and-distributed-workers.md) | 淘汰 24c48g → **Portal 2c4g×2 + 控制面主备 2c4g×2 + Worker 4c8g/8c16g×N** | 保留本地高速块存储（不用 NAS），落地 MySQL Lease 控制面主备、可插拔产物中心（S3/MinIO 或 MySQL 零中间件）、分布式 Build/QA Worker 池与粘性 SSE 路由、Portal 双活静态同步 |
+
+---
+
+### 3. 其它专项计划
 
 - [2026-10-09-mcp-true-streaming.md](2026-10-09-mcp-true-streaming.md)：MCP 协议真正流式响应改造计划
 - [2026-10-09-portal-qa-mermaid-links-admin-pagination.md](2026-10-09-portal-qa-mermaid-links-admin-pagination.md)：Portal 问答 Mermaid 流程图链接与后台分页实施计划

@@ -21,8 +21,12 @@ import {
 import { createMiddleware, toolCallLimitMiddleware } from "langchain";
 import { z } from "zod";
 import {
+  resolveMaxPagesPerRun,
+  resolvePageTimeoutMs,
   resolveRecursionLimit,
+  resolveRunSoftBudgetMs,
   resolveScanExcludeDirs,
+  resolveSkeletonFirst,
   resolveTraceThreadId,
 } from "../config/constants.js";
 import { createOpenWikiSummarizationMiddleware } from "./context-control.js";
@@ -618,6 +622,26 @@ interface PageWorkerPool {
    * Snapshots of pages whose worker exited without submitting.
    */
   skipped: RepositoryPageSnapshot[];
+
+  /**
+   * Epoch ms when page generation started (for soft run budget enforcement).
+   */
+  startedAtMs: number;
+
+  /**
+   * Soft run budget in ms (0 = disabled).
+   */
+  softBudgetMs: number;
+
+  /**
+   * Optional per-run page generation cap (0 = unlimited).
+   */
+  maxPagesPerRun: number;
+
+  /**
+   * Number of page jobs completed/submitted in this pass.
+   */
+  completedCount: number;
 }
 
 /**
@@ -648,6 +672,7 @@ async function runPendingPageAgents(
   workerStartStaggerMs: number,
 ): Promise<RepositoryPageSnapshot[]> {
   const size = Math.max(1, Math.floor(pageConcurrency));
+  const skeletonFirst = resolveSkeletonFirst();
   const pool: PageWorkerPool = {
     concurrent: size > 1,
     claimed: new Set(),
@@ -656,10 +681,14 @@ async function runPendingPageAgents(
     size,
     fatal: null,
     skipped: [],
+    startedAtMs: Date.now(),
+    softBudgetMs: resolveRunSoftBudgetMs(),
+    maxPagesPerRun: resolveMaxPagesPerRun(),
+    completedCount: 0,
   };
   const pages = run.state.plan?.pages ?? [];
   const heldBack = new Set(
-    pool.concurrent
+    pool.concurrent && !skeletonFirst
       ? pages
           .filter(({ path }) => path === QUICKSTART_PAGE_PATH)
           .map(({ id }) => id)
@@ -738,6 +767,24 @@ async function runWorkerLoop(
     if (pool.fatal || slot >= pool.size) return;
     if (next.status === "complete") return;
 
+    const budgetExceeded =
+      pool.softBudgetMs > 0 &&
+      pool.completedCount >= 1 &&
+      Date.now() - pool.startedAtMs >= pool.softBudgetMs;
+    const pageCapReached =
+      pool.maxPagesPerRun > 0 && pool.completedCount >= pool.maxPagesPerRun;
+    if (budgetExceeded || pageCapReached) {
+      const snapshot = await captureRepositoryPageSnapshot(run, next.job.id);
+      await skipRepositoryPage(run, snapshot);
+      pool.skipped.push(snapshot);
+      onEvent?.({
+        type: "text",
+        source: "main",
+        text: `Deferred ${next.job.path} due to soft run budget / per-run page cap; will enrich on next incremental update.\n`,
+      });
+      continue;
+    }
+
     pool.inFlight.push(next.job.path);
     emitGeneratingProgress(run, view, pool, next.job.path, onEvent);
 
@@ -751,7 +798,9 @@ async function runWorkerLoop(
     }
     removeInFlightPage(pool, next.job.path);
 
-    if (outcome.status === "skipped") {
+    if (outcome.status === "submitted") {
+      pool.completedCount += 1;
+    } else if (outcome.status === "skipped") {
       pool.skipped.push(outcome.snapshot);
       if (pool.size > 1 && isRateLimitError(outcome.error)) {
         pool.size -= 1;
@@ -1033,6 +1082,10 @@ async function runPageWorkerAttempt(
     ),
   });
 
+  const pageTimeoutMs = resolvePageTimeoutMs();
+  const pageSignal =
+    pageTimeoutMs > 0 ? AbortSignal.timeout(pageTimeoutMs) : undefined;
+
   try {
     await streamWorkerTools(
       agent,
@@ -1045,6 +1098,7 @@ async function runPageWorkerAttempt(
       resolveTraceThreadId(run.state.runId),
       onEvent,
       job.path,
+      pageSignal,
     );
   } catch (error) {
     if (submitted) return { status: "submitted" };
@@ -1085,6 +1139,7 @@ async function streamWorkerTools(
   traceThreadId: string,
   onEvent?: (event: OpenWikiRunEvent) => void,
   page?: string,
+  signal?: AbortSignal,
 ): Promise<void> {
   // LangGraph copies `configurable.thread_id` into every run's metadata, which
   // is what LangSmith groups a thread by. Safe to share across concurrent
@@ -1093,6 +1148,7 @@ async function streamWorkerTools(
     { messages },
     {
       recursionLimit: resolveRecursionLimit(),
+      ...(signal ? { signal } : {}),
       streamMode: ["tools"],
       subgraphs: true,
       configurable: { thread_id: traceThreadId },

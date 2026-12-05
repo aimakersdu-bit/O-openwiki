@@ -39,6 +39,15 @@ type Builder struct {
 
 	buildTimeoutSec int  // hard cap per openwiki CLI invocation (0 = unlimited)
 	buildTimeoutSet bool // whether buildTimeoutSec was explicitly configured
+
+	skeletonFirst     bool // order quickstart & shallow framework pages first
+	skeletonFirstSet  bool
+	pageTimeoutSec    int // per-page timeout in seconds (default 600)
+	pageTimeoutSet    bool
+	runSoftBudgetSec  int // soft run budget in seconds (0 = auto 75% of buildTimeoutSec)
+	runSoftBudgetSet  bool
+	maxPagesPerRun    int // optional cap on pages per run (0 = unlimited)
+	maxPagesPerRunSet bool
 }
 
 // NewBuilder creates a new Builder instance.
@@ -60,7 +69,46 @@ func NewBuilder(cli, vendorDir, distDir, outputDir string, defaultLang ...string
 		StaticOutputDir: outputDir,
 		DefaultLanguage: lang,
 		LLMTimeoutSec:   600,
+		skeletonFirst:   true,
+		pageTimeoutSec:  600,
 	}
+}
+
+// SetProgressiveGuardrails hot-updates skeleton-first and per-page/run budget settings for subsequent builds.
+func (b *Builder) SetProgressiveGuardrails(skeletonFirst bool, pageTimeoutSec, runSoftBudgetSec, maxPagesPerRun int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.skeletonFirst = skeletonFirst
+	b.skeletonFirstSet = true
+	if pageTimeoutSec >= 0 {
+		b.pageTimeoutSec = pageTimeoutSec
+		b.pageTimeoutSet = true
+	}
+	if runSoftBudgetSec >= 0 {
+		b.runSoftBudgetSec = runSoftBudgetSec
+		b.runSoftBudgetSet = true
+	}
+	if maxPagesPerRun >= 0 {
+		b.maxPagesPerRun = maxPagesPerRun
+		b.maxPagesPerRunSet = true
+	}
+}
+
+// GetProgressiveGuardrails returns the effective progressive build guardrail settings.
+func (b *Builder) GetProgressiveGuardrails() (skeletonFirst bool, pageTimeoutSec, runSoftBudgetSec, maxPagesPerRun int) {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	skeletonFirst = true
+	if b.skeletonFirstSet {
+		skeletonFirst = b.skeletonFirst
+	}
+	pageTimeoutSec = 600
+	if b.pageTimeoutSet {
+		pageTimeoutSec = b.pageTimeoutSec
+	}
+	runSoftBudgetSec = b.runSoftBudgetSec
+	maxPagesPerRun = b.maxPagesPerRun
+	return skeletonFirst, pageTimeoutSec, runSoftBudgetSec, maxPagesPerRun
 }
 
 // SetLLMBaseURL sets the base URL for internal LLM gateway forwarding.
@@ -93,6 +141,7 @@ func (b *Builder) GetLLMTimeoutSec() int {
 // BuildResult holds the outcome of a build.
 type BuildResult struct {
 	Success bool
+	Partial bool // true when framework docs were published while detail subpages were deferred to nightly update
 	Log     string
 	Error   string
 	GitHead string
@@ -285,6 +334,42 @@ func (b *Builder) createOpenWikiCmdWithHome(buildID int64, taskHomeDir, repoPath
 	env = setEnvIfUnset(env, "OPENWIKI_SUMMARY_KEEP_TOKENS", "15000")
 	env = setEnvIfUnset(env, "OPENWIKI_RECURSION_LIMIT", "400")
 	env = setEnvIfUnset(env, "OPENWIKI_SCAN_EXCLUDE_DIRS", defaultOrchestratorScanExcludeDirs)
+	// Progressive skeleton-first build & per-page timeout guardrails (hot-reloaded from system_settings or env).
+	b.mu.RLock()
+	skSet := b.skeletonFirstSet
+	skVal := b.skeletonFirst
+	ptSet := b.pageTimeoutSet
+	ptVal := b.pageTimeoutSec
+	sbSet := b.runSoftBudgetSet
+	sbVal := b.runSoftBudgetSec
+	mpSet := b.maxPagesPerRunSet
+	mpVal := b.maxPagesPerRun
+	b.mu.RUnlock()
+
+	if skSet {
+		env = upsertEnv(env, "OPENWIKI_SKELETON_FIRST", strconv.FormatBool(skVal))
+	} else {
+		env = setEnvIfUnset(env, "OPENWIKI_SKELETON_FIRST", "true")
+	}
+	if ptSet {
+		env = upsertEnv(env, "OPENWIKI_PAGE_TIMEOUT_SEC", strconv.Itoa(ptVal))
+	} else {
+		env = setEnvIfUnset(env, "OPENWIKI_PAGE_TIMEOUT_SEC", "600")
+	}
+	if sbSet {
+		if sbVal > 0 {
+			env = upsertEnv(env, "OPENWIKI_RUN_SOFT_BUDGET_SEC", strconv.Itoa(sbVal))
+		} else if softSec := b.resolveRunSoftBudgetSec(); softSec > 0 {
+			env = upsertEnv(env, "OPENWIKI_RUN_SOFT_BUDGET_SEC", strconv.Itoa(softSec))
+		} else {
+			env = upsertEnv(env, "OPENWIKI_RUN_SOFT_BUDGET_SEC", "0")
+		}
+	} else if softSec := b.resolveRunSoftBudgetSec(); softSec > 0 {
+		env = setEnvIfUnset(env, "OPENWIKI_RUN_SOFT_BUDGET_SEC", strconv.Itoa(softSec))
+	}
+	if mpSet {
+		env = upsertEnv(env, "OPENWIKI_MAX_PAGES_PER_RUN", strconv.Itoa(mpVal))
+	}
 
 	cmd.Env = env
 
@@ -469,17 +554,31 @@ func (b *Builder) BuildRepoWithModeCtx(ctx context.Context, buildID int64, repoI
 
 	ranInit := false
 	if mode != BuildModeKnowledgeOnly {
-		// Step 0: Check if wiki directory is complete; if not, run openwiki code --init --print first
-		if !b.IsWikiComplete(wikiDir) {
+		// Step 0: Run openwiki code --init if wiki is incomplete OR an interrupted init .run.json exists
+		// (calling --update while .run.json has mode="init" would conflict in v0.9.0).
+		if !b.IsWikiComplete(wikiDir) || HasInterruptedInitRun(wikiDir) {
 			b.logStep(repoID, fmt.Sprintf("=== Step 0: openwiki code --init --print --language %s ===", lang), &logBuf, onProgress...)
 			cmdInit := b.createOpenWikiCmdWithHome(buildID, taskHomeDir, repoPath, "code", "--init", "--print", "--language", lang)
 			if err := b.runCommandWithStreaming(ctx, cmdInit, repoID, &logBuf, onProgress...); err != nil {
-				result.Log = logBuf.String()
-				result.Error = fmt.Sprintf("openwiki init failed: %v", err)
-				b.logStep(repoID, "ERROR: "+result.Error, &logBuf, onProgress...)
-				return result
+				if HasSalvageableWikiDocs(wikiDir) {
+					result.Partial = true
+					result.Error = fmt.Sprintf("openwiki init partial (deferred details to nightly update): %v", err)
+					ensureInterruptedMarker(wikiDir)
+					InvalidateCompletenessCache(finalStaticDir, wikiDir)
+					b.logStep(repoID, "WARNING: "+result.Error+" — salvaging generated framework docs and proceeding to static export", &logBuf, onProgress...)
+				} else {
+					result.Log = logBuf.String()
+					result.Error = fmt.Sprintf("openwiki init failed: %v", err)
+					b.logStep(repoID, "ERROR: "+result.Error, &logBuf, onProgress...)
+					return result
+				}
+			} else {
+				b.logStep(repoID, "openwiki init completed successfully", &logBuf, onProgress...)
+				if IsWikiEnrichmentPending(wikiDir) {
+					result.Partial = true
+					b.logStep(repoID, "INFO: framework docs published; deferred subpages will be enriched on nightly incremental run", &logBuf, onProgress...)
+				}
 			}
-			b.logStep(repoID, "openwiki init completed successfully", &logBuf, onProgress...)
 			ranInit = true
 		}
 	} else {
@@ -508,6 +607,9 @@ func (b *Builder) BuildRepoWithModeCtx(ctx context.Context, buildID int64, repoI
 			b.logStep(repoID, "WARNING: "+result.Error+" (continuing with offline graph export & static site release to ensure custom knowledge docs are published)", &logBuf, onProgress...)
 		} else {
 			b.logStep(repoID, "openwiki update completed successfully", &logBuf, onProgress...)
+		}
+		if IsWikiEnrichmentPending(wikiDir) {
+			result.Partial = true
 		}
 	}
 
@@ -1050,4 +1152,95 @@ func (b *Builder) ExportActiveGraph(repoID, wikiDir string) error {
 	defer InvalidateCompletenessCache(staticDir, wikiDir)
 	var logBuf strings.Builder
 	return b.exportGraph(wikiDir, staticDir, &logBuf)
+}
+
+func (b *Builder) resolveRunSoftBudgetSec() int {
+	if raw := strings.TrimSpace(os.Getenv("OPENWIKI_RUN_SOFT_BUDGET_SEC")); raw != "" {
+		if sec, err := strconv.Atoi(raw); err == nil && sec >= 0 {
+			return sec
+		}
+	}
+	hardCap := b.GetBuildTimeoutSec()
+	if hardCap <= 0 {
+		return 0
+	}
+	return int(float64(hardCap) * 0.75)
+}
+
+// HasSalvageableWikiDocs reports whether wikiDir already contains substantial
+// framework markdown docs (> 100 bytes) that can be exported to the static visualizer
+// even if later detail subpages failed or timed out.
+func HasSalvageableWikiDocs(wikiDir string) bool {
+	if wikiDir == "" {
+		return false
+	}
+	found := false
+	_ = filepath.Walk(wikiDir, func(path string, fi os.FileInfo, err error) error {
+		if err != nil || fi == nil || fi.IsDir() {
+			return nil
+		}
+		if strings.EqualFold(filepath.Ext(path), ".md") && fi.Size() > 100 {
+			found = true
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return found
+}
+
+// IsWikiEnrichmentPending reports whether wikiDir has not reached a clean "complete"
+// metadata status (e.g. .last-update.json is missing or has status="interrupted"),
+// signaling that nightly incremental builds must NOT skip this repository even when
+// Git HEAD has no new commits.
+func IsWikiEnrichmentPending(wikiDir string) bool {
+	if wikiDir == "" {
+		return true
+	}
+	raw, err := os.ReadFile(filepath.Join(wikiDir, ".last-update.json"))
+	if err != nil || len(raw) == 0 {
+		return true
+	}
+	var meta struct {
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		return true
+	}
+	return strings.ToLower(strings.TrimSpace(meta.Status)) != "complete"
+}
+
+// HasInterruptedInitRun reports whether openwiki/.run.json exists on disk with mode=="init",
+// meaning a prior init process crashed/OOMed before finishRepositoryRun cleaned up .run.json.
+// In v0.9.0, such a repo must resume with --init rather than --update to avoid a mode conflict error.
+func HasInterruptedInitRun(wikiDir string) bool {
+	if wikiDir == "" {
+		return false
+	}
+	raw, err := os.ReadFile(filepath.Join(wikiDir, ".run.json"))
+	if err != nil || len(raw) == 0 {
+		return false
+	}
+	var state struct {
+		Mode string `json:"mode"`
+	}
+	if err := json.Unmarshal(raw, &state); err != nil {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(state.Mode), "init")
+}
+
+// IsWikiEnrichmentPending delegates to the package-level enrichment-pending check.
+func (b *Builder) IsWikiEnrichmentPending(wikiDir string) bool {
+	return IsWikiEnrichmentPending(wikiDir)
+}
+
+func ensureInterruptedMarker(wikiDir string) {
+	metaPath := filepath.Join(wikiDir, ".last-update.json")
+	if !IsWikiEnrichmentPending(wikiDir) {
+		_ = os.WriteFile(metaPath, []byte(`{"status":"interrupted","mode":"init","partial_salvaged":true}`), 0o644)
+		return
+	}
+	if _, err := os.Stat(metaPath); os.IsNotExist(err) {
+		_ = os.WriteFile(metaPath, []byte(`{"status":"interrupted","mode":"init","partial_salvaged":true}`), 0o644)
+	}
 }

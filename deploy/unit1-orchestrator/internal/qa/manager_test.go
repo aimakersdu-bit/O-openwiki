@@ -234,3 +234,114 @@ func TestPrepareWorkerHomeDirAndEnvIsolation(t *testing.T) {
 	}
 }
 
+func TestBuildWorkerEnvInjectsMemoryAndContextGuardrails(t *testing.T) {
+	t.Setenv("NODE_OPTIONS", "")
+	t.Setenv("OPENWIKI_SUMMARY_TRIGGER_TOKENS", "")
+	t.Setenv("OPENWIKI_SUMMARY_KEEP_TOKENS", "")
+	t.Setenv("OPENWIKI_RECURSION_LIMIT", "")
+	t.Setenv("OPENWIKI_SCAN_EXCLUDE_DIRS", "")
+
+	env := buildWorkerEnvWithOptions("/app/dist", "/tmp/qa-home", 1024, "http://127.0.0.1:3000/internal/llm/v1", "glm-5.2")
+
+	lookup := func(key string) string {
+		prefix := key + "="
+		for _, e := range env {
+			if strings.HasPrefix(e, prefix) {
+				return strings.TrimPrefix(e, prefix)
+			}
+		}
+		return ""
+	}
+
+	if got := lookup("NODE_OPTIONS"); !strings.Contains(got, "--max-old-space-size=1024") {
+		t.Fatalf("expected NODE_OPTIONS to contain --max-old-space-size=1024, got %q", got)
+	}
+	if got := lookup("OPENWIKI_SUMMARY_TRIGGER_TOKENS"); got != "75000" {
+		t.Fatalf("expected OPENWIKI_SUMMARY_TRIGGER_TOKENS=75000, got %q", got)
+	}
+	if got := lookup("OPENWIKI_SUMMARY_KEEP_TOKENS"); got != "15000" {
+		t.Fatalf("expected OPENWIKI_SUMMARY_KEEP_TOKENS=15000, got %q", got)
+	}
+	if got := lookup("OPENWIKI_RECURSION_LIMIT"); got != "200" {
+		t.Fatalf("expected OPENWIKI_RECURSION_LIMIT=200, got %q", got)
+	}
+	if got := lookup("OPENWIKI_SCAN_EXCLUDE_DIRS"); !strings.Contains(got, "node_modules") {
+		t.Fatalf("expected OPENWIKI_SCAN_EXCLUDE_DIRS to exclude node_modules, got %q", got)
+	}
+	if got := lookup("OPENAI_BASE_URL"); got != "http://127.0.0.1:3000/internal/llm/v1" {
+		t.Fatalf("expected OPENAI_BASE_URL routed to LLMProxy, got %q", got)
+	}
+	if got := lookup("OPENWIKI_MODEL_ID"); got != "glm-5.2" {
+		t.Fatalf("expected OPENWIKI_MODEL_ID=glm-5.2, got %q", got)
+	}
+}
+
+func TestBuildWorkerEnvPreservesExplicitNodeOptions(t *testing.T) {
+	t.Setenv("NODE_OPTIONS", "--max-old-space-size=1536")
+	env := buildWorkerEnvWithOptions("/app/dist", "/tmp/qa-home", 1024, "", "")
+
+	var nodeOpts string
+	for _, e := range env {
+		if strings.HasPrefix(e, "NODE_OPTIONS=") {
+			nodeOpts = strings.TrimPrefix(e, "NODE_OPTIONS=")
+		}
+	}
+	if !strings.Contains(nodeOpts, "--max-old-space-size=1536") || strings.Contains(nodeOpts, "--max-old-space-size=1024") {
+		t.Fatalf("expected explicit NODE_OPTIONS --max-old-space-size=1536 to be preserved, got %q", nodeOpts)
+	}
+}
+
+func TestManagerLRUEvictionRespectsInFlight(t *testing.T) {
+	mgr := NewManager("scripts/qa-daemon.js", t.TempDir(), 60, "")
+	defer mgr.Close()
+	mgr.SetMaxActiveWorkers(2)
+	mgr.SetTransport(&mockRoundTripper{
+		fn: func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+				Body:       io.NopCloser(strings.NewReader("event: done\ndata: {\"fullAnswer\":\"ok\"}\n\n")),
+			}, nil
+		},
+	})
+
+	ctx := context.Background()
+	r1 := &db.Repo{ID: "repo-1", LocalPath: t.TempDir()}
+	r2 := &db.Repo{ID: "repo-2", LocalPath: t.TempDir()}
+	r3 := &db.Repo{ID: "repo-3", LocalPath: t.TempDir()}
+
+	wp1, err := mgr.acquireWorker(ctx, r1)
+	if err != nil {
+		t.Fatalf("acquire r1: %v", err)
+	}
+	wp2, err := mgr.acquireWorker(ctx, r2)
+	if err != nil {
+		t.Fatalf("acquire r2: %v", err)
+	}
+	mgr.releaseWorker(wp2)
+
+	wp3, err := mgr.acquireWorker(ctx, r3)
+	if err != nil {
+		t.Fatalf("acquire r3: %v", err)
+	}
+	defer mgr.releaseWorker(wp1)
+	defer mgr.releaseWorker(wp3)
+
+	stats := mgr.Stats()
+	if stats.ActiveCount != 2 {
+		t.Fatalf("expected ActiveCount=2, got %d", stats.ActiveCount)
+	}
+	found := map[string]bool{}
+	for _, w := range stats.Workers {
+		found[w.Key] = true
+	}
+	if !found["repo-1"] || !found["repo-3"] || found["repo-2"] {
+		t.Fatalf("expected repo-1 and repo-3 to remain (repo-2 evicted), got %+v", stats.Workers)
+	}
+
+	r4 := &db.Repo{ID: "repo-4", LocalPath: t.TempDir()}
+	if _, err := mgr.acquireWorker(ctx, r4); err == nil || !strings.Contains(err.Error(), "capacity full") {
+		t.Fatalf("expected capacity full error when all workers are in-flight, got %v", err)
+	}
+}
+

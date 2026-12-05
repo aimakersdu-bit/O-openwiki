@@ -133,6 +133,40 @@ func NewServer(cfg *config.Config, sched *scheduler.Scheduler, pool *qa.Pool, ma
 			if sec, err := strconv.Atoi(buildTimeoutStr); err == nil && sec >= 0 {
 				sched.GetBuilder().SetBuildTimeoutSec(sec)
 			}
+			skStr, _ := database.GetSetting("skeleton_first", "")
+			ptStr, _ := database.GetSetting("page_timeout_sec", "")
+			sbStr, _ := database.GetSetting("run_soft_budget_sec", "")
+			mpStr, _ := database.GetSetting("max_pages_per_run", "")
+			if skStr != "" || ptStr != "" || sbStr != "" || mpStr != "" {
+				sk := skStr != "false" && skStr != "0"
+				pt, _ := strconv.Atoi(ptStr)
+				if ptStr == "" {
+					pt = 600
+				}
+				sb, _ := strconv.Atoi(sbStr)
+				mp, _ := strconv.Atoi(mpStr)
+				sched.GetBuilder().SetProgressiveGuardrails(sk, pt, sb, mp)
+			}
+		}
+	}
+
+	if s.qaManager != nil {
+		if database := s.getDB(); database != nil {
+			if v, _ := database.GetSetting("qa_max_active_workers", ""); v != "" {
+				if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+					s.qaManager.SetMaxActiveWorkers(n)
+				}
+			}
+			if v, _ := database.GetSetting("qa_node_max_old_space_mb", ""); v != "" {
+				if mb, err := strconv.Atoi(v); err == nil && mb >= 0 {
+					s.qaManager.SetNodeMaxOldSpaceMB(mb)
+				}
+			}
+			if v, _ := database.GetSetting("qa_idle_timeout_sec", ""); v != "" {
+				if sec, err := strconv.Atoi(v); err == nil && sec >= 60 {
+					s.qaManager.SetIdleTimeoutSec(sec)
+				}
+			}
 		}
 	}
 
@@ -152,19 +186,27 @@ func NewServer(cfg *config.Config, sched *scheduler.Scheduler, pool *qa.Pool, ma
 	s.volumeManager = storage.NewVolumeManager(s.getDB(), linksDir)
 	s.migrator = storage.NewMigrator(s.getDB(), s.volumeManager, manager, linksDir)
 
-	if s.llmProxy != nil && sched != nil {
-		if sched.GetBuilder() != nil {
-			port := "3000"
-			if cfg != nil && cfg.ListenAddr != "" {
-				if _, p, err := net.SplitHostPort(cfg.ListenAddr); err == nil && p != "" {
-					port = p
-				} else {
-					port = strings.TrimPrefix(cfg.ListenAddr, ":")
-				}
+	if s.llmProxy != nil {
+		port := "3000"
+		if cfg != nil && cfg.ListenAddr != "" {
+			if _, p, err := net.SplitHostPort(cfg.ListenAddr); err == nil && p != "" {
+				port = p
+			} else {
+				port = strings.TrimPrefix(cfg.ListenAddr, ":")
 			}
-			sched.GetBuilder().SetLLMBaseURL(fmt.Sprintf("http://127.0.0.1:%s/internal/llm/v1", port))
 		}
-		if sched.GetPipeline() != nil {
+		localLLMURL := fmt.Sprintf("http://127.0.0.1:%s/internal/llm/v1", port)
+		if sched != nil && sched.GetBuilder() != nil {
+			sched.GetBuilder().SetLLMBaseURL(localLLMURL)
+		}
+		if s.qaManager != nil {
+			model := ""
+			if cfg != nil {
+				model = cfg.OpenwikiModel
+			}
+			s.qaManager.SetLLMConfig(localLLMURL, model)
+		}
+		if sched != nil && sched.GetPipeline() != nil {
 			sched.GetPipeline().SetLLMProxy(s.llmProxy)
 			if cfg != nil && cfg.LogBaseDir != "" {
 				sched.GetPipeline().SetLogBaseDir(cfg.LogBaseDir)
@@ -263,10 +305,27 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/events", s.handleEvents)
 	s.mux.HandleFunc("/events", s.handleEvents)
 
+	// QA resident daemon stats endpoint
+	s.mux.HandleFunc("/api/qa/workers", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if s.qaManager == nil {
+			w.Write([]byte(`{"active_count":0,"max_workers":0,"workers":[]}`))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(s.qaManager.Stats())
+	})
+
 	// Health check endpoint
 	s.mux.HandleFunc("/api/health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"status":"ok","service":"unit1-orchestrator"}`))
+		resp := map[string]any{
+			"status":  "ok",
+			"service": "unit1-orchestrator",
+		}
+		if s.qaManager != nil {
+			resp["qa_workers"] = s.qaManager.Stats()
+		}
+		_ = json.NewEncoder(w).Encode(resp)
 	})
 
 	s.mux.HandleFunc("/api/version", func(w http.ResponseWriter, r *http.Request) {
@@ -383,6 +442,59 @@ func (s *Server) handleLLMQuota(w http.ResponseWriter, r *http.Request) {
 			autoThrottleEnabled = false
 		}
 
+		qaMaxActiveWorkers := 4
+		qaNodeMaxOldSpaceMB := 1024
+		qaIdleTimeoutSec := 1800
+		qaActiveWorkers := 0
+		if s.qaManager != nil {
+			qaStats := s.qaManager.Stats()
+			qaMaxActiveWorkers = qaStats.MaxWorkers
+			qaNodeMaxOldSpaceMB = qaStats.NodeMaxOldSpace
+			qaIdleTimeoutSec = qaStats.IdleTimeoutSec
+			qaActiveWorkers = qaStats.ActiveCount
+		}
+		if v, _ := database.GetSetting("qa_max_active_workers", ""); v != "" {
+			if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+				qaMaxActiveWorkers = n
+			}
+		}
+		if v, _ := database.GetSetting("qa_node_max_old_space_mb", ""); v != "" {
+			if mb, err := strconv.Atoi(v); err == nil && mb >= 0 {
+				qaNodeMaxOldSpaceMB = mb
+			}
+		}
+		if v, _ := database.GetSetting("qa_idle_timeout_sec", ""); v != "" {
+			if sec, err := strconv.Atoi(v); err == nil && sec >= 60 {
+				qaIdleTimeoutSec = sec
+			}
+		}
+
+		skeletonFirst := true
+		pageTimeoutSec := 600
+		runSoftBudgetSec := 0
+		maxPagesPerRun := 0
+		if s.scheduler != nil && s.scheduler.GetBuilder() != nil {
+			skeletonFirst, pageTimeoutSec, runSoftBudgetSec, maxPagesPerRun = s.scheduler.GetBuilder().GetProgressiveGuardrails()
+		}
+		if v, _ := database.GetSetting("skeleton_first", ""); v != "" {
+			skeletonFirst = (v != "false" && v != "0")
+		}
+		if v, _ := database.GetSetting("page_timeout_sec", ""); v != "" {
+			if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+				pageTimeoutSec = n
+			}
+		}
+		if v, _ := database.GetSetting("run_soft_budget_sec", ""); v != "" {
+			if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+				runSoftBudgetSec = n
+			}
+		}
+		if v, _ := database.GetSetting("max_pages_per_run", ""); v != "" {
+			if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+				maxPagesPerRun = n
+			}
+		}
+
 		var curTPM, curRPM, peakTPM, peakRPM, count429, count502 int
 		if s.llmProxy != nil {
 			curTPM, curRPM, peakTPM, peakRPM = s.llmProxy.GetLimiter().GetStats()
@@ -422,8 +534,16 @@ func (s *Server) handleLLMQuota(w http.ResponseWriter, r *http.Request) {
 			"llm_timeout_sec":         llmTimeoutSec,
 			"llm_proxy_max_retries":   llmProxyMaxRetries,
 			"stream_idle_timeout_sec": streamIdleTimeoutSec,
-			"build_timeout_sec":       buildTimeoutSec,
-			"auto_throttle_enabled":   autoThrottleEnabled,
+			"build_timeout_sec":         buildTimeoutSec,
+			"auto_throttle_enabled":     autoThrottleEnabled,
+			"qa_active_workers":         qaActiveWorkers,
+			"qa_max_active_workers":     qaMaxActiveWorkers,
+			"qa_node_max_old_space_mb":  qaNodeMaxOldSpaceMB,
+			"qa_idle_timeout_sec":       qaIdleTimeoutSec,
+			"skeleton_first":            skeletonFirst,
+			"page_timeout_sec":          pageTimeoutSec,
+			"run_soft_budget_sec":       runSoftBudgetSec,
+			"max_pages_per_run":         maxPagesPerRun,
 		}
 		json.NewEncoder(w).Encode(resp)
 
@@ -440,6 +560,13 @@ func (s *Server) handleLLMQuota(w http.ResponseWriter, r *http.Request) {
 			StreamIdleTimeoutSec  *int  `json:"stream_idle_timeout_sec"`
 			BuildTimeoutSec       *int  `json:"build_timeout_sec"`
 			AutoThrottleEnabled   *bool `json:"auto_throttle_enabled"`
+			QAMaxActiveWorkers    *int  `json:"qa_max_active_workers"`
+			QANodeMaxOldSpaceMB   *int  `json:"qa_node_max_old_space_mb"`
+			QAIdleTimeoutSec      *int  `json:"qa_idle_timeout_sec"`
+			SkeletonFirst         *bool `json:"skeleton_first"`
+			PageTimeoutSec        *int  `json:"page_timeout_sec"`
+			RunSoftBudgetSec      *int  `json:"run_soft_budget_sec"`
+			MaxPagesPerRun        *int  `json:"max_pages_per_run"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, fmt.Sprintf(`{"error":"invalid json: %v"}`, err), http.StatusBadRequest)
@@ -460,6 +587,30 @@ func (s *Server) handleLLMQuota(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.LLMProxyMaxRetries != nil && (*req.LLMProxyMaxRetries < 0 || *req.LLMProxyMaxRetries > 20) {
 			http.Error(w, `{"error":"llm_proxy_max_retries must be between 0 and 20"}`, http.StatusBadRequest)
+			return
+		}
+		if req.QAMaxActiveWorkers != nil && *req.QAMaxActiveWorkers < 0 {
+			http.Error(w, `{"error":"qa_max_active_workers cannot be negative"}`, http.StatusBadRequest)
+			return
+		}
+		if req.QANodeMaxOldSpaceMB != nil && *req.QANodeMaxOldSpaceMB < 0 {
+			http.Error(w, `{"error":"qa_node_max_old_space_mb cannot be negative"}`, http.StatusBadRequest)
+			return
+		}
+		if req.QAIdleTimeoutSec != nil && *req.QAIdleTimeoutSec < 60 {
+			http.Error(w, `{"error":"qa_idle_timeout_sec must be at least 60 seconds"}`, http.StatusBadRequest)
+			return
+		}
+		if req.PageTimeoutSec != nil && *req.PageTimeoutSec < 0 {
+			http.Error(w, `{"error":"page_timeout_sec cannot be negative"}`, http.StatusBadRequest)
+			return
+		}
+		if req.RunSoftBudgetSec != nil && *req.RunSoftBudgetSec < 0 {
+			http.Error(w, `{"error":"run_soft_budget_sec cannot be negative"}`, http.StatusBadRequest)
+			return
+		}
+		if req.MaxPagesPerRun != nil && *req.MaxPagesPerRun < 0 {
+			http.Error(w, `{"error":"max_pages_per_run cannot be negative"}`, http.StatusBadRequest)
 			return
 		}
 
@@ -516,6 +667,31 @@ func (s *Server) handleLLMQuota(w http.ResponseWriter, r *http.Request) {
 		if req.LLMProxyMaxRetries != nil {
 			_ = database.SetSetting("llm_proxy_max_retries", strconv.Itoa(*req.LLMProxyMaxRetries))
 		}
+		if req.QAMaxActiveWorkers != nil {
+			_ = database.SetSetting("qa_max_active_workers", strconv.Itoa(*req.QAMaxActiveWorkers))
+		}
+		if req.QANodeMaxOldSpaceMB != nil {
+			_ = database.SetSetting("qa_node_max_old_space_mb", strconv.Itoa(*req.QANodeMaxOldSpaceMB))
+		}
+		if req.QAIdleTimeoutSec != nil {
+			_ = database.SetSetting("qa_idle_timeout_sec", strconv.Itoa(*req.QAIdleTimeoutSec))
+		}
+		if req.SkeletonFirst != nil {
+			valStr := "true"
+			if !*req.SkeletonFirst {
+				valStr = "false"
+			}
+			_ = database.SetSetting("skeleton_first", valStr)
+		}
+		if req.PageTimeoutSec != nil {
+			_ = database.SetSetting("page_timeout_sec", strconv.Itoa(*req.PageTimeoutSec))
+		}
+		if req.RunSoftBudgetSec != nil {
+			_ = database.SetSetting("run_soft_budget_sec", strconv.Itoa(*req.RunSoftBudgetSec))
+		}
+		if req.MaxPagesPerRun != nil {
+			_ = database.SetSetting("max_pages_per_run", strconv.Itoa(*req.MaxPagesPerRun))
+		}
 
 		// Apply immediately to running rate limiter, LLM proxy, builder, and batch concurrency scheduler
 		if s.llmProxy != nil {
@@ -540,6 +716,33 @@ func (s *Server) handleLLMQuota(w http.ResponseWriter, r *http.Request) {
 			}
 			if req.BuildTimeoutSec != nil {
 				s.scheduler.GetBuilder().SetBuildTimeoutSec(*req.BuildTimeoutSec)
+			}
+			if req.SkeletonFirst != nil || req.PageTimeoutSec != nil || req.RunSoftBudgetSec != nil || req.MaxPagesPerRun != nil {
+				sk, pt, sb, mp := s.scheduler.GetBuilder().GetProgressiveGuardrails()
+				if req.SkeletonFirst != nil {
+					sk = *req.SkeletonFirst
+				}
+				if req.PageTimeoutSec != nil {
+					pt = *req.PageTimeoutSec
+				}
+				if req.RunSoftBudgetSec != nil {
+					sb = *req.RunSoftBudgetSec
+				}
+				if req.MaxPagesPerRun != nil {
+					mp = *req.MaxPagesPerRun
+				}
+				s.scheduler.GetBuilder().SetProgressiveGuardrails(sk, pt, sb, mp)
+			}
+		}
+		if s.qaManager != nil {
+			if req.QAMaxActiveWorkers != nil {
+				s.qaManager.SetMaxActiveWorkers(*req.QAMaxActiveWorkers)
+			}
+			if req.QANodeMaxOldSpaceMB != nil {
+				s.qaManager.SetNodeMaxOldSpaceMB(*req.QANodeMaxOldSpaceMB)
+			}
+			if req.QAIdleTimeoutSec != nil {
+				s.qaManager.SetIdleTimeoutSec(*req.QAIdleTimeoutSec)
 			}
 		}
 		if s.scheduler != nil && s.scheduler.GetBatchScheduler() != nil {

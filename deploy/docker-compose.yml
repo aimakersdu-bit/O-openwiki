@@ -19,6 +19,16 @@ services:
       # - GIT_USERNAME=your_username
       # - GIT_PASSWORD=your_password_or_token
       # - GIT_HTTP_HOST=gitlab.company.com
+      # 【Node.js 内存护栏：适配 8c16g 宿主机】
+      - OPENWIKI_NODE_MAX_OLD_SPACE_MB=2048
+      - QA_NODE_MAX_OLD_SPACE_MB=1024
+      - QA_MAX_ACTIVE_WORKERS=4
+      - QA_IDLE_TIMEOUT_SEC=1800
+      # 【渐进式保底编译：先出框架、子页超时跳过不拖垮全局、夜间增量细化】
+      - OPENWIKI_SKELETON_FIRST=true
+      - OPENWIKI_PAGE_TIMEOUT_SEC=600
+    mem_limit: 14g
+    memswap_limit: 16g
     ports:
       # 映射 Nginx 入口端口 (80)
       - "80:80"

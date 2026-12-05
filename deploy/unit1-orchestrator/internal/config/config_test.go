@@ -1,41 +1,39 @@
 package config
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
 )
 
-func TestReadDotEnvFallback(t *testing.T) {
-	tmpDir := t.TempDir()
-	envPath := filepath.Join(tmpDir, ".env")
-	envContent := `
-# OpenWiki env file
-OPENAI_COMPATIBLE_BASE_URL="http://mock-ai:8000/v1"
-OPENAI_COMPATIBLE_API_KEY="sk-mock-key-123"
-OPENWIKI_PROVIDER="openai-compatible"
-OPENWIKI_MODEL_ID="deepseek-v3"
-`
-	if err := os.WriteFile(envPath, []byte(envContent), 0644); err != nil {
-		t.Fatal(err)
+func TestDefaultQAMemoryGuardrails(t *testing.T) {
+	cfg := DefaultConfig()
+	if cfg.QAIdleTimeoutSec != 1800 {
+		t.Fatalf("expected default QAIdleTimeoutSec=1800, got %d", cfg.QAIdleTimeoutSec)
 	}
-
-	t.Setenv("OPENWIKI_HOME", tmpDir)
-
-	cfg := &Config{}
-	readDotEnvFallback(cfg)
-
-	if cfg.OpenAIUpstreamURL != "http://mock-ai:8000/v1" {
-		t.Fatalf("expected upstream URL http://mock-ai:8000/v1, got %q", cfg.OpenAIUpstreamURL)
+	if cfg.QAMaxActiveWorkers != 4 {
+		t.Fatalf("expected default QAMaxActiveWorkers=4, got %d", cfg.QAMaxActiveWorkers)
 	}
-	if cfg.OpenwikiAPIKey != "sk-mock-key-123" {
-		t.Fatalf("expected api key sk-mock-key-123, got %q", cfg.OpenwikiAPIKey)
-	}
-	if cfg.OpenwikiProvider != "openai-compatible" {
-		t.Fatalf("expected provider openai-compatible, got %q", cfg.OpenwikiProvider)
-	}
-	if cfg.OpenwikiModel != "deepseek-v3" {
-		t.Fatalf("expected model deepseek-v3, got %q", cfg.OpenwikiModel)
+	if cfg.QANodeMaxOldSpaceMB != 1024 {
+		t.Fatalf("expected default QANodeMaxOldSpaceMB=1024, got %d", cfg.QANodeMaxOldSpaceMB)
 	}
 }
 
+func TestLoadOverridesQAMemoryGuardrailsFromEnv(t *testing.T) {
+	t.Setenv("QA_IDLE_TIMEOUT_SEC", "900")
+	t.Setenv("QA_MAX_ACTIVE_WORKERS", "6")
+	t.Setenv("QA_NODE_MAX_OLD_SPACE_MB", "1536")
+
+	cfg, err := Load(filepath.Join(t.TempDir(), "nonexistent.json"))
+	if err != nil {
+		t.Fatalf("Load returned error: %v", err)
+	}
+	if cfg.QAIdleTimeoutSec != 900 {
+		t.Fatalf("expected QAIdleTimeoutSec=900, got %d", cfg.QAIdleTimeoutSec)
+	}
+	if cfg.QAMaxActiveWorkers != 6 {
+		t.Fatalf("expected QAMaxActiveWorkers=6, got %d", cfg.QAMaxActiveWorkers)
+	}
+	if cfg.QANodeMaxOldSpaceMB != 1536 {
+		t.Fatalf("expected QANodeMaxOldSpaceMB=1536, got %d", cfg.QANodeMaxOldSpaceMB)
+	}
+}

@@ -31,8 +31,8 @@ func TestLLMQuotaEndpoints(t *testing.T) {
 		t.Fatalf("unexpected initial settings: %+v", initResp)
 	}
 
-	// 2. PUT updated settings including timeout & max retries
-	payload := `{"max_tpm": 50000, "max_rpm": 60, "day_max_concurrency": 3, "night_max_concurrency": 6, "llm_timeout_sec": 900, "llm_proxy_max_retries": 8}`
+	// 2. PUT updated settings including timeout, max retries, QA guardrails, and progressive build settings
+	payload := `{"max_tpm": 50000, "max_rpm": 60, "day_max_concurrency": 3, "night_max_concurrency": 6, "llm_timeout_sec": 900, "llm_proxy_max_retries": 8, "qa_max_active_workers": 3, "qa_node_max_old_space_mb": 768, "qa_idle_timeout_sec": 900, "skeleton_first": false, "page_timeout_sec": 450, "run_soft_budget_sec": 1800, "max_pages_per_run": 12}`
 	reqPut := httptest.NewRequest("PUT", "/api/settings/llm-quota", bytes.NewBufferString(payload))
 	reqPut.Header.Set("Content-Type", "application/json")
 	wPut := httptest.NewRecorder()

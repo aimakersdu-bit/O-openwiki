@@ -1871,13 +1871,29 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (buildTimeoutEl) buildTimeoutEl.value = q.build_timeout_sec ?? 10800;
       const idleTimeoutEl = document.getElementById('quotaStreamIdleTimeoutSec');
       if (idleTimeoutEl) idleTimeoutEl.value = q.stream_idle_timeout_sec ?? 300;
+      const qaMaxEl = document.getElementById('quotaQAMaxActiveWorkers');
+      if (qaMaxEl) qaMaxEl.value = q.qa_max_active_workers ?? 4;
+      const qaMemEl = document.getElementById('quotaQANodeMaxOldSpaceMB');
+      if (qaMemEl) qaMemEl.value = q.qa_node_max_old_space_mb ?? 1024;
+      const qaIdleEl = document.getElementById('quotaQAIdleTimeoutSec');
+      if (qaIdleEl) qaIdleEl.value = q.qa_idle_timeout_sec ?? 1800;
+      const pageTimeoutEl = document.getElementById('quotaPageTimeoutSec');
+      if (pageTimeoutEl) pageTimeoutEl.value = q.page_timeout_sec ?? 600;
+      const softBudgetEl = document.getElementById('quotaRunSoftBudgetSec');
+      if (softBudgetEl) softBudgetEl.value = q.run_soft_budget_sec ?? 0;
+      const maxPagesEl = document.getElementById('quotaMaxPagesPerRun');
+      if (maxPagesEl) maxPagesEl.value = q.max_pages_per_run ?? 0;
+      const skeletonFirstEl = document.getElementById('quotaSkeletonFirst');
+      if (skeletonFirstEl) skeletonFirstEl.checked = (q.skeleton_first !== false);
       const autoThrottleEl = document.getElementById('quotaAutoThrottleEnabled');
       if (autoThrottleEl) autoThrottleEl.checked = (q.auto_throttle_enabled !== false);
       const count429 = q.rate_limit_429_count ?? q.throttled_retries ?? 0;
       const count502 = q.upstream_502_count ?? 0;
+      const qaActive = q.qa_active_workers ?? 0;
+      const qaLimit = q.qa_max_active_workers ?? 4;
       const statusEl = document.getElementById('quotaStatusText');
       if (statusEl) {
-        statusEl.innerHTML = `近 60 分钟 429 拦截与自适应降级: <span id="quotaThrottledCount" style="color: #f59e0b; font-weight: bold;">${count429}</span> 次 &nbsp;|&nbsp; 502/超时异常: <b>${count502}</b> 次 &nbsp;|&nbsp; 实时窗口: <b>${q.current_tpm ?? 0}</b> TPM / <b>${q.current_rpm ?? 0}</b> RPM &nbsp;|&nbsp; 历史峰值: <b>${q.peak_tpm ?? 0}</b> TPM / <b>${q.peak_rpm ?? 0}</b> RPM`;
+        statusEl.innerHTML = `近 60 分钟 429 拦截与自适应降级: <span id="quotaThrottledCount" style="color: #f59e0b; font-weight: bold;">${count429}</span> 次 &nbsp;|&nbsp; 502/超时异常: <b>${count502}</b> 次 &nbsp;|&nbsp; 实时窗口: <b>${q.current_tpm ?? 0}</b> TPM / <b>${q.current_rpm ?? 0}</b> RPM &nbsp;|&nbsp; 历史峰值: <b>${q.peak_tpm ?? 0}</b> TPM / <b>${q.peak_rpm ?? 0}</b> RPM &nbsp;|&nbsp; 活跃 QA 进程: <b>${qaActive}</b> / <b>${qaLimit || '∞'}</b>`;
       }
     } catch (e) {
       console.warn('loadLLMQuota error', e);
@@ -1916,11 +1932,25 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (idleTimeoutEl && idleTimeoutEl.value !== '') {
           payload.stream_idle_timeout_sec = Number(idleTimeoutEl.value);
         }
+        const qaMaxEl = document.getElementById('quotaQAMaxActiveWorkers');
+        if (qaMaxEl && qaMaxEl.value !== '') payload.qa_max_active_workers = Number(qaMaxEl.value);
+        const qaMemEl = document.getElementById('quotaQANodeMaxOldSpaceMB');
+        if (qaMemEl && qaMemEl.value !== '') payload.qa_node_max_old_space_mb = Number(qaMemEl.value);
+        const qaIdleEl = document.getElementById('quotaQAIdleTimeoutSec');
+        if (qaIdleEl && qaIdleEl.value !== '') payload.qa_idle_timeout_sec = Number(qaIdleEl.value);
+        const pageTimeoutEl = document.getElementById('quotaPageTimeoutSec');
+        if (pageTimeoutEl && pageTimeoutEl.value !== '') payload.page_timeout_sec = Number(pageTimeoutEl.value);
+        const softBudgetEl = document.getElementById('quotaRunSoftBudgetSec');
+        if (softBudgetEl && softBudgetEl.value !== '') payload.run_soft_budget_sec = Number(softBudgetEl.value);
+        const maxPagesEl = document.getElementById('quotaMaxPagesPerRun');
+        if (maxPagesEl && maxPagesEl.value !== '') payload.max_pages_per_run = Number(maxPagesEl.value);
+        const skeletonFirstEl = document.getElementById('quotaSkeletonFirst');
+        if (skeletonFirstEl) payload.skeleton_first = skeletonFirstEl.checked;
         if (autoThrottleEl) {
           payload.auto_throttle_enabled = autoThrottleEl.checked;
         }
         await API.updateLLMQuota(payload);
-        showAlert('LLM 算力配额、超时与日夜并发已成功实时生效！', 'success');
+        showAlert('LLM 算力配额、QA 内存护栏与渐进编译参数已保存（对后续新任务生效）！', 'success');
         loadLLMQuota();
       } catch (err) {
         alert('更新配额失败: ' + err.message);
