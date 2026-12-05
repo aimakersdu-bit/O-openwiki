@@ -92,6 +92,8 @@ type BuildPipeline struct {
 	preflightSem  chan struct{}
 	preflightMu   sync.Mutex
 	preflightBusy map[string]bool
+
+	baselineQuota *BaselineMigrationQuota
 }
 
 // NewBuildPipeline creates a new shared BuildPipeline instance.
@@ -103,7 +105,30 @@ func NewBuildPipeline(database *db.DB, builder *Builder, rateLimiter *DynamicRat
 		runningBuilds: make(map[string]int64),
 		preflightSem:  make(chan struct{}, 8),
 		preflightBusy: make(map[string]bool),
+		baselineQuota: NewBaselineMigrationQuota(20, database),
 	}
+}
+
+// SetBaselineMigrationCap hot-updates the daily cap on heavy legacy baseline migrations (0 = unlimited).
+func (p *BuildPipeline) SetBaselineMigrationCap(cap int) {
+	p.mu.Lock()
+	if p.baselineQuota == nil {
+		p.baselineQuota = NewBaselineMigrationQuota(cap, p.db)
+	} else {
+		p.baselineQuota.SetCap(cap)
+	}
+	p.mu.Unlock()
+}
+
+// GetBaselineMigrationCap returns the active daily heavy migration cap.
+func (p *BuildPipeline) GetBaselineMigrationCap() int {
+	p.mu.Lock()
+	q := p.baselineQuota
+	p.mu.Unlock()
+	if q == nil {
+		return 20
+	}
+	return q.GetCap()
 }
 
 // SetLLMProxy sets the proxy instance for intercepting build token usage.
@@ -563,6 +588,27 @@ func (p *BuildPipeline) ExecuteWithOptions(ctx context.Context, repo *db.Repo, o
 		log.Printf("[pipeline][%s] warning: failed to sync INSTRUCTIONS.md: %v", repo.ID, err)
 	}
 
+	isHeavyMigration := false
+	if !force && mode == BuildModeFull && NeedsHeavyBaselineMigration(repo.LocalPath, repo.WikiDir) {
+		p.mu.Lock()
+		q := p.baselineQuota
+		p.mu.Unlock()
+		if q != nil && !q.TryConsume(time.Now()) {
+			msg := fmt.Sprintf("Deferring heavy baseline migration for %s to next night (daily_baseline_migration_cap=%d reached).\n", repo.ID, q.GetCap())
+			logBuf.WriteString(msg)
+			log.Printf("[pipeline][%s] %s", repo.ID, strings.TrimSpace(msg))
+			p.finishBuild(buildID, "skipped", logBuf.String(), "")
+			_ = p.db.UpdateBuildTelemetry(buildID, "migration", 0, 0)
+			return &PipelineResult{
+				Success:     true,
+				Status:      "skipped",
+				Log:         logBuf.String(),
+				DurationSec: int(time.Since(startTime).Seconds()),
+			}, nil
+		}
+		isHeavyMigration = true
+	}
+
 	if onProgress != nil {
 		onProgress("building", 0.5, logBuf.String())
 	}
@@ -612,6 +658,9 @@ func (p *BuildPipeline) ExecuteWithOptions(ctx context.Context, repo *db.Repo, o
 	}
 
 	_ = p.db.FinishBuildWithTokens(buildID, finalStatus, fullLog, buildRes.Error, promptTokens, completionTokens, totalTokens, 0, retries)
+	if isHeavyMigration && buildRes.BuildKind == "" {
+		buildRes.BuildKind = "migration"
+	}
 
 	// Persist build log to disk_log file
 	if p.logBaseDir != "" {

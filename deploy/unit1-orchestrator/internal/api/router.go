@@ -168,6 +168,15 @@ func NewServer(cfg *config.Config, sched *scheduler.Scheduler, pool *qa.Pool, ma
 				}
 			}
 		}
+		if sched != nil && sched.GetPipeline() != nil {
+			if dbConn := s.getDB(); dbConn != nil {
+				if v, _ := dbConn.GetSetting("daily_baseline_migration_cap", ""); v != "" {
+					if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+						sched.GetPipeline().SetBaselineMigrationCap(n)
+					}
+				}
+			}
+		}
 	}
 
 	if sched != nil && sched.GetBatchScheduler() != nil {
@@ -498,6 +507,15 @@ func (s *Server) handleLLMQuota(w http.ResponseWriter, r *http.Request) {
 				maxPagesPerRun = n
 			}
 		}
+		dailyBaselineMigrationCap := 20
+		if s.scheduler != nil && s.scheduler.GetPipeline() != nil {
+			dailyBaselineMigrationCap = s.scheduler.GetPipeline().GetBaselineMigrationCap()
+		}
+		if v, _ := database.GetSetting("daily_baseline_migration_cap", ""); v != "" {
+			if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+				dailyBaselineMigrationCap = n
+			}
+		}
 
 		var curTPM, curRPM, peakTPM, peakRPM, count429, count502 int
 		if s.llmProxy != nil {
@@ -546,8 +564,9 @@ func (s *Server) handleLLMQuota(w http.ResponseWriter, r *http.Request) {
 			"qa_idle_timeout_sec":       qaIdleTimeoutSec,
 			"skeleton_first":            skeletonFirst,
 			"page_timeout_sec":          pageTimeoutSec,
-			"run_soft_budget_sec":       runSoftBudgetSec,
-			"max_pages_per_run":         maxPagesPerRun,
+			"run_soft_budget_sec":          runSoftBudgetSec,
+			"max_pages_per_run":            maxPagesPerRun,
+			"daily_baseline_migration_cap": dailyBaselineMigrationCap,
 		}
 		json.NewEncoder(w).Encode(resp)
 
@@ -569,8 +588,9 @@ func (s *Server) handleLLMQuota(w http.ResponseWriter, r *http.Request) {
 			QAIdleTimeoutSec      *int  `json:"qa_idle_timeout_sec"`
 			SkeletonFirst         *bool `json:"skeleton_first"`
 			PageTimeoutSec        *int  `json:"page_timeout_sec"`
-			RunSoftBudgetSec      *int  `json:"run_soft_budget_sec"`
-			MaxPagesPerRun        *int  `json:"max_pages_per_run"`
+			RunSoftBudgetSec          *int  `json:"run_soft_budget_sec"`
+			MaxPagesPerRun            *int  `json:"max_pages_per_run"`
+			DailyBaselineMigrationCap *int  `json:"daily_baseline_migration_cap"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, fmt.Sprintf(`{"error":"invalid json: %v"}`, err), http.StatusBadRequest)
@@ -615,6 +635,10 @@ func (s *Server) handleLLMQuota(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.MaxPagesPerRun != nil && *req.MaxPagesPerRun < 0 {
 			http.Error(w, `{"error":"max_pages_per_run cannot be negative"}`, http.StatusBadRequest)
+			return
+		}
+		if req.DailyBaselineMigrationCap != nil && *req.DailyBaselineMigrationCap < 0 {
+			http.Error(w, `{"error":"daily_baseline_migration_cap cannot be negative"}`, http.StatusBadRequest)
 			return
 		}
 
@@ -695,6 +719,12 @@ func (s *Server) handleLLMQuota(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.MaxPagesPerRun != nil {
 			_ = database.SetSetting("max_pages_per_run", strconv.Itoa(*req.MaxPagesPerRun))
+		}
+		if req.DailyBaselineMigrationCap != nil {
+			_ = database.SetSetting("daily_baseline_migration_cap", strconv.Itoa(*req.DailyBaselineMigrationCap))
+			if s.scheduler != nil && s.scheduler.GetPipeline() != nil {
+				s.scheduler.GetPipeline().SetBaselineMigrationCap(*req.DailyBaselineMigrationCap)
+			}
 		}
 
 		// Apply immediately to running rate limiter, LLM proxy, builder, and batch concurrency scheduler
