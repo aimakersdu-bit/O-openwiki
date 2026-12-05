@@ -607,18 +607,27 @@ func (bs *BatchScheduler) runBatchLoop(ctx context.Context, batchID string) {
 			// Re-evaluate day/night window & auto-throttle step-up mid-batch before acquiring next slot
 			bs.ApplyDayNightConcurrency(bs.now())
 
+			repo, err := bs.db.GetRepo(task.RepoID)
+			if err != nil || repo == nil {
+				_ = bs.db.UpdateBatchTaskStatus(batchID, task.RepoID, "failed", "repo not found", 0)
+				continue
+			}
+
+			// Pre-slot 0-token fast skip: do not consume a heavy build slot for unchanged repos
+			skipRes := bs.pipeline.TryFastSkip(ctx, repo)
+			if skipRes.Skipped {
+				_ = bs.db.UpdateBatchTaskStatus(batchID, repo.ID, "skipped", skipRes.Reason, 1, 0, 0, 0)
+				continue
+			}
+			if skipRes.AlreadyRunning {
+				continue
+			}
+
 			// Acquire slot with dynamic rate limiter
 			slot, err := bs.limiter.AcquireSlot(ctx)
 			if err != nil {
 				// Context cancelled while waiting for slot
 				return
-			}
-
-			repo, err := bs.db.GetRepo(task.RepoID)
-			if err != nil || repo == nil {
-				bs.limiter.ReleaseSlot(slot)
-				_ = bs.db.UpdateBatchTaskStatus(batchID, task.RepoID, "failed", "repo not found", 0)
-				continue
 			}
 
 			slotInfo := &WorkerSlotInfo{
@@ -635,7 +644,7 @@ func (bs *BatchScheduler) runBatchLoop(ctx context.Context, batchID string) {
 			bs.mu.Unlock()
 
 			wg.Add(1)
-			go func(t db.BatchTask, r db.Repo, s int, si *WorkerSlotInfo) {
+			go func(t db.BatchTask, r db.Repo, s int, si *WorkerSlotInfo, prefetched *GitStatus) {
 				defer wg.Done()
 				defer bs.limiter.ReleaseSlot(s)
 				defer func() {
@@ -646,7 +655,12 @@ func (bs *BatchScheduler) runBatchLoop(ctx context.Context, batchID string) {
 
 				log.Printf("[batch_scheduler][%s] Starting task for repo %s on slot %d", batchID, r.ID, s)
 
-				res, pipeErr := bs.pipeline.Execute(ctx, &r, false, s, func(stage string, progress float64, currentLog string) {
+				res, pipeErr := bs.pipeline.ExecuteWithOptions(ctx, &r, ExecuteOptions{
+					Force:               false,
+					Slot:                s,
+					Mode:                BuildModeFull,
+					PrefetchedGitStatus: prefetched,
+				}, func(stage string, progress float64, currentLog string) {
 					bs.mu.Lock()
 					si.Stage = stage
 					bs.mu.Unlock()
@@ -672,7 +686,7 @@ func (bs *BatchScheduler) runBatchLoop(ctx context.Context, batchID string) {
 
 				_ = bs.db.UpdateBatchTaskStatus(batchID, r.ID, status, summary, duration, promptTokens, completionTokens, totalTokens)
 				log.Printf("[batch_scheduler][%s] Task for repo %s finished with status %s", batchID, r.ID, status)
-			}(task, *repo, slot, slotInfo)
+			}(task, *repo, slot, slotInfo, skipRes.GitStatus)
 		}
 
 		wg.Wait()

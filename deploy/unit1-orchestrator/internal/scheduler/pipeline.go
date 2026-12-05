@@ -88,6 +88,10 @@ type BuildPipeline struct {
 	logBaseDir    string
 	mu            sync.Mutex
 	runningBuilds map[string]int64 // repo_id -> build_id
+
+	preflightSem  chan struct{}
+	preflightMu   sync.Mutex
+	preflightBusy map[string]bool
 }
 
 // NewBuildPipeline creates a new shared BuildPipeline instance.
@@ -97,6 +101,8 @@ func NewBuildPipeline(database *db.DB, builder *Builder, rateLimiter *DynamicRat
 		builder:       builder,
 		rateLimiter:   rateLimiter,
 		runningBuilds: make(map[string]int64),
+		preflightSem:  make(chan struct{}, 8),
+		preflightBusy: make(map[string]bool),
 	}
 }
 
@@ -214,8 +220,119 @@ func (p *BuildPipeline) Execute(ctx context.Context, repo *db.Repo, force bool, 
 	return p.ExecuteWithMode(ctx, repo, force, slot, BuildModeFull, onProgress)
 }
 
+// FastSkipResult is returned by TryFastSkip before acquiring a heavy build slot.
+type FastSkipResult struct {
+	Skipped        bool
+	AlreadyRunning bool
+	GitStatus      *GitStatus
+	Reason         string
+}
+
+// ExecuteOptions configures a single ExecuteWithOptions invocation.
+type ExecuteOptions struct {
+	Force               bool
+	Slot                int
+	Mode                BuildMode
+	PrefetchedGitStatus *GitStatus
+}
+
+// TryFastSkip checks whether a repository has zero upstream changes and complete artifacts
+// BEFORE acquiring a heavy build slot. It is protected by a per-repo preflight lock and
+// bounded to 8 concurrent git fetches to avoid .git/index.lock races and network saturation.
+func (p *BuildPipeline) TryFastSkip(ctx context.Context, repo *db.Repo) FastSkipResult {
+	if p == nil || repo == nil || p.builder == nil {
+		return FastSkipResult{}
+	}
+	p.mu.Lock()
+	_, running := p.runningBuilds[repo.ID]
+	p.mu.Unlock()
+	if running {
+		return FastSkipResult{AlreadyRunning: true, Reason: "build already in progress"}
+	}
+
+	p.preflightMu.Lock()
+	if p.preflightBusy == nil {
+		p.preflightBusy = make(map[string]bool)
+	}
+	if p.preflightBusy[repo.ID] {
+		p.preflightMu.Unlock()
+		return FastSkipResult{AlreadyRunning: true, Reason: "preflight already in progress"}
+	}
+	p.preflightBusy[repo.ID] = true
+	if p.preflightSem == nil {
+		p.preflightSem = make(chan struct{}, 8)
+	}
+	sem := p.preflightSem
+	p.preflightMu.Unlock()
+
+	defer func() {
+		p.preflightMu.Lock()
+		delete(p.preflightBusy, repo.ID)
+		p.preflightMu.Unlock()
+	}()
+
+	gitDir := filepath.Join(repo.LocalPath, ".git")
+	if _, err := os.Stat(gitDir); os.IsNotExist(err) {
+		return FastSkipResult{}
+	}
+
+	select {
+	case sem <- struct{}{}:
+		defer func() { <-sem }()
+	case <-ctx.Done():
+		return FastSkipResult{}
+	}
+
+	status, err := GitFetchAndDiff(repo.LocalPath, repo.Branch)
+	if err != nil {
+		return FastSkipResult{}
+	}
+	if status.HasUpdates {
+		return FastSkipResult{GitStatus: status}
+	}
+
+	var prevBuildSuccess bool
+	var latestFinishedID int64
+	if p.db != nil {
+		if latest, lErr := p.db.GetLatestFinishedBuild(repo.ID); lErr == nil && latest != nil {
+			latestFinishedID = latest.ID
+			prevBuildSuccess = (latest.Status == "completed" || latest.Status == "success" || latest.Status == "skipped")
+		}
+	}
+	wikiComplete := p.builder.IsWikiComplete(repo.WikiDir)
+	staticComplete := p.builder.IsStaticOutputComplete(repo.ID)
+	enrichmentPending := p.builder.IsWikiEnrichmentPending(repo.WikiDir)
+
+	if CanSkipUnchangedBuild(prevBuildSuccess, wikiComplete, staticComplete, enrichmentPending) {
+		reason := fmt.Sprintf("Pre-slot skip: no git updates (HEAD=%s), prior build (%d) succeeded, outputs complete (0 slots, 0 tokens).", status.LocalHead, latestFinishedID)
+		log.Printf("[pipeline][%s] %s", repo.ID, reason)
+		if p.db != nil {
+			if bid, bErr := p.db.CreateBuild(repo.ID, status.LocalHead, "running"); bErr == nil && bid > 0 {
+				p.finishBuild(bid, "skipped", reason+"\n", "")
+				_ = p.db.UpdateBuildTelemetry(bid, "noop", 0, 0)
+			}
+			_ = p.db.RecordDailyTokenUsage(&db.DailyTokenUsage{
+				Date:         time.Now().Format("2006-01-02"),
+				SavedTokens:  150000,
+				SkippedCount: 1,
+			})
+		}
+		return FastSkipResult{Skipped: true, GitStatus: status, Reason: reason}
+	}
+
+	return FastSkipResult{GitStatus: status}
+}
+
 // ExecuteWithMode runs the build pipeline for a repository according to the specified BuildMode.
 func (p *BuildPipeline) ExecuteWithMode(ctx context.Context, repo *db.Repo, force bool, slot int, mode BuildMode, onProgress PipelineProgressCallback) (*PipelineResult, error) {
+	return p.ExecuteWithOptions(ctx, repo, ExecuteOptions{Force: force, Slot: slot, Mode: mode}, onProgress)
+}
+
+// ExecuteWithOptions runs the build pipeline with optional prefetched git status.
+func (p *BuildPipeline) ExecuteWithOptions(ctx context.Context, repo *db.Repo, opts ExecuteOptions, onProgress PipelineProgressCallback) (*PipelineResult, error) {
+	force := opts.Force
+	slot := opts.Slot
+	mode := opts.Mode
 	if repo == nil {
 		return nil, fmt.Errorf("repo is nil")
 	}
@@ -289,7 +406,11 @@ func (p *BuildPipeline) ExecuteWithMode(ctx context.Context, repo *db.Repo, forc
 		logBuf.WriteString("Git clone completed successfully.\n")
 		_ = p.db.UpdateBuildLog(buildID, logBuf.String(), "")
 	} else if !force {
-		status, err := GitFetchAndDiff(repo.LocalPath, repo.Branch)
+		status := opts.PrefetchedGitStatus
+		var err error
+		if status == nil {
+			status, err = GitFetchAndDiff(repo.LocalPath, repo.Branch)
+		}
 		if err != nil {
 			errStr := fmt.Sprintf("git fetch failed: %v", err)
 			logBuf.WriteString(errStr + "\n")
@@ -385,6 +506,44 @@ func (p *BuildPipeline) ExecuteWithMode(ctx context.Context, repo *db.Repo, forc
 			}
 			logBuf.WriteString("Git pull completed successfully.\n")
 			_ = p.db.UpdateBuildLog(buildID, logBuf.String(), "")
+
+			if mode == BuildModeFull && status.LocalHead != "" && status.RemoteHead != "" {
+				changedFiles, diffErr := ListGitChangedFiles(repo.LocalPath, status.LocalHead, status.RemoteHead)
+				if diffErr == nil && len(changedFiles) > 0 {
+					enrichmentPending := p.builder.IsWikiEnrichmentPending(repo.WikiDir)
+					switch ClassifyGitDiff(changedFiles, ResolveKnowledgeRelDir(repo.LocalPath)) {
+					case DiffKnowledgeOnly:
+						if !enrichmentPending {
+							mode = BuildModeKnowledgeOnly
+							msg := fmt.Sprintf("Git diff (%d files) touched only knowledge docs; downgrading to BuildModeKnowledgeOnly (0 LLM tokens).\n", len(changedFiles))
+							logBuf.WriteString(msg)
+							log.Printf("[pipeline][%s] %s", repo.ID, strings.TrimSpace(msg))
+						}
+					case DiffNonCodeOnly:
+						if !enrichmentPending && p.builder.IsWikiComplete(repo.WikiDir) && p.builder.IsStaticOutputComplete(repo.ID) {
+							_ = AdvanceLastUpdateGitHead(repo.WikiDir, status.RemoteHead)
+							msg := fmt.Sprintf("Git diff (%d files) touched only non-code/ignored files; advanced gitHead to %s and skipped LLM build (0 tokens).\n", len(changedFiles), status.RemoteHead)
+							logBuf.WriteString(msg)
+							log.Printf("[pipeline][%s] %s", repo.ID, strings.TrimSpace(msg))
+							p.finishBuild(buildID, "skipped", logBuf.String(), "")
+							_ = p.db.UpdateBuildTelemetry(buildID, "noop", 0, 0)
+							_ = p.db.RecordDailyTokenUsage(&db.DailyTokenUsage{
+								Date:         time.Now().Format("2006-01-02"),
+								SavedTokens:  150000,
+								SkippedCount: 1,
+							})
+							return &PipelineResult{
+								Success:     true,
+								Status:      "skipped",
+								Log:         logBuf.String(),
+								GitHead:     status.RemoteHead,
+								SavedTokens: 150000,
+								DurationSec: int(time.Since(startTime).Seconds()),
+							}, nil
+						}
+					}
+				}
+			}
 		}
 	} else {
 		logBuf.WriteString("Forced build triggered. Pulling latest code...\n")

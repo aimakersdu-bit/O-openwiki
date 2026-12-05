@@ -205,6 +205,14 @@ func (s *Scheduler) runBuild(repo db.Repo, force bool) {
 func (s *Scheduler) runBuildWithMode(repo db.Repo, force bool, mode BuildMode) {
 	if s.pipeline != nil && s.limiter != nil {
 		ctx := context.Background()
+		var prefetched *GitStatus
+		if !force && mode == BuildModeFull {
+			skipRes := s.pipeline.TryFastSkip(ctx, &repo)
+			if skipRes.Skipped || skipRes.AlreadyRunning {
+				return
+			}
+			prefetched = skipRes.GitStatus
+		}
 		slot, err := s.limiter.AcquireSlot(ctx)
 		if err != nil {
 			log.Printf("[scheduler][%s] Failed to acquire rate limiter slot: %v", repo.ID, err)
@@ -212,7 +220,12 @@ func (s *Scheduler) runBuildWithMode(repo db.Repo, force bool, mode BuildMode) {
 		}
 		defer s.limiter.ReleaseSlot(slot)
 
-		_, _ = s.pipeline.ExecuteWithMode(ctx, &repo, force, slot, mode, nil)
+		_, _ = s.pipeline.ExecuteWithOptions(ctx, &repo, ExecuteOptions{
+			Force:               force,
+			Slot:                slot,
+			Mode:                mode,
+			PrefetchedGitStatus: prefetched,
+		}, nil)
 		return
 	}
 	s.mu.Lock()
