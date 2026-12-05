@@ -3,10 +3,13 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -47,6 +50,41 @@ func main() {
 	// Create builder, runner, pool, scheduler
 	builder := scheduler.NewBuilder(cfg.OpenwikiCLI, cfg.VendorAssetsDir, cfg.OpenwikiDistDir, cfg.StaticOutputDir, cfg.DefaultLanguage)
 	builder.OpenwikiModel = cfg.OpenwikiModel
+	builder.SetHumanStaticMaterializer(func(repoID, wikiDir string) (int, error) {
+		database := db.GetDB()
+		if database == nil {
+			return 0, nil
+		}
+		pages, err := database.ListRepoCustomPages(repoID)
+		if err != nil {
+			return 0, err
+		}
+		count := 0
+		knowledgeRoot := filepath.Join(wikiDir, "knowledge")
+		for _, p := range pages {
+			if p.Kind != db.CustomPageKindHumanStatic {
+				continue
+			}
+			rel, err := db.NormalizeCustomDocPath(db.CustomPageKindHumanStatic, p.DocPath)
+			if err != nil {
+				continue
+			}
+			dst := filepath.Join(knowledgeRoot, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+				return count, err
+			}
+			content := p.StaticContent
+			if strings.TrimSpace(content) == "" {
+				content = fmt.Sprintf("# %s\n", p.Title)
+			}
+			normalized := scheduler.NormalizeMarkdown(content, filepath.Base(dst))
+			if err := os.WriteFile(dst, []byte(normalized), 0o644); err != nil {
+				return count, err
+			}
+			count++
+		}
+		return count, nil
+	})
 	builder.RepairStaticOutputDir()
 	sched := scheduler.NewScheduler(builder)
 

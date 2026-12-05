@@ -449,6 +449,26 @@ func GitCurrentHead(repoPath string) (string, error) {
 	return gitOutput(ctx, repoPath, "rev-parse", "HEAD")
 }
 
+// IsGitTrackedFile reports whether relPath (e.g. "openwiki/INSTRUCTIONS.md") is tracked in the Git index.
+func IsGitTrackedFile(repoPath, relPath string) bool {
+	if strings.TrimSpace(repoPath) == "" || strings.TrimSpace(relPath) == "" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return rawRunGit(ctx, repoPath, "ls-files", "--error-unmatch", relPath) == nil
+}
+
+// RestoreTrackedInstructionsBeforePull discards local portal-synced edits to openwiki/INSTRUCTIONS.md
+// when the file is tracked by Git, preventing dirty-worktree conflicts during git pull.
+func RestoreTrackedInstructionsBeforePull(repoPath string) {
+	if IsGitTrackedFile(repoPath, "openwiki/INSTRUCTIONS.md") {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = rawRunGit(ctx, repoPath, "checkout", "--", "openwiki/INSTRUCTIONS.md")
+	}
+}
+
 func runGit(ctx context.Context, dir string, args ...string) error {
 	creds := ResolveGitCredentials()
 	return runGitWith(ctx, dir, "", creds, args...)

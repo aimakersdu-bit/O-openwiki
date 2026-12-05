@@ -245,6 +245,10 @@ func (s *Server) SetMigrator(m *storage.Migrator) {
 
 func (s *Server) routes() {
 	s.mux.HandleFunc("/api/repos", s.handleRepos)
+	s.mux.HandleFunc("/api/repos/instructions", s.handleRepoInstructions)
+	s.mux.HandleFunc("/api/repos/custom-pages", s.handleRepoCustomPages)
+	s.mux.HandleFunc("/api/repos/custom-pages/generate", s.handleRepoCustomPageGenerate)
+	s.mux.HandleFunc("/api/repos/custom-pages/review", s.handleRepoCustomPageReview)
 	s.mux.HandleFunc("/api/projects", s.handleProjects)
 	s.mux.HandleFunc("/api/projects/", s.handleProjectSubroutes)
 	s.mux.HandleFunc("/api/projects/build", s.handleProjectBuild)

@@ -104,7 +104,7 @@ func IngestKnowledgeDocs(srcDir, dstKnowledgeDir string) (int, error) {
 				return nil
 			}
 
-			normalized := normalizeMarkdown(string(data), info.Name())
+			normalized := NormalizeMarkdown(string(data), info.Name())
 			_ = os.MkdirAll(filepath.Dir(dstPath), 0755)
 			if err := os.WriteFile(dstPath, []byte(normalized), 0644); err == nil {
 				ingestedCount++
@@ -125,8 +125,12 @@ func IngestKnowledgeDocs(srcDir, dstKnowledgeDir string) (int, error) {
 	return ingestedCount, err
 }
 
-// normalizeMarkdown ensures the markdown has an OKF/YAML frontmatter with type: Knowledge
+// NormalizeMarkdown ensures the markdown has an OKF/YAML frontmatter with type: Knowledge
 // and an extracted title from the first H1 heading if not already present.
+func NormalizeMarkdown(content, filename string) string {
+	return normalizeMarkdown(content, filename)
+}
+
 func normalizeMarkdown(content, filename string) string {
 	trimmed := strings.TrimSpace(content)
 	if strings.HasPrefix(trimmed, "---") {

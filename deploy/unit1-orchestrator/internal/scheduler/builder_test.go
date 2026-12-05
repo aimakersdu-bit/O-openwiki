@@ -927,3 +927,117 @@ func TestHasInterruptedInitRunResumesInitInsteadOfUpdate(t *testing.T) {
 		t.Fatalf("expected builder to resume with --init when .run.json has mode=init, got args: %q", string(invokedArgs))
 	}
 }
+
+func TestBuildRepoScopedPassesScopedMandateToCLI(t *testing.T) {
+	tmpDir := t.TempDir()
+	repoDir := filepath.Join(tmpDir, "repo-scoped")
+	wikiDir := filepath.Join(repoDir, "openwiki")
+	staticDir := filepath.Join(tmpDir, "static")
+	_ = os.MkdirAll(wikiDir, 0o755)
+	_ = os.WriteFile(filepath.Join(wikiDir, "quickstart.md"), []byte(strings.Repeat("overview ", 10)), 0o644)
+	_ = os.WriteFile(filepath.Join(wikiDir, ".last-update.json"), []byte(`{"status":"complete"}`), 0o644)
+
+	argsFile := filepath.Join(tmpDir, "cli-args.txt")
+	fakeCLI := filepath.Join(tmpDir, "fake-openwiki.sh")
+	script := "#!/usr/bin/env bash\nprintf '%s\\n' \"$@\" > \"" + argsFile + "\"\nexit 0\n"
+	_ = os.WriteFile(fakeCLI, []byte(script), 0o755)
+
+	b := NewBuilder(fakeCLI, filepath.Join(tmpDir, "vendor"), filepath.Join(tmpDir, "dist"), staticDir, "zh-CN")
+	prompt := BuildScopedUpdatePrompt("/openwiki/workflows/settlement.md", "资金清算链路", []string{"src/settlement/"}, "重点说明 T+1 对账与差错挂账流程")
+	res := b.BuildRepoScoped(context.Background(), 0, "repo-scoped", repoDir, wikiDir, prompt)
+	if !res.Success {
+		t.Fatalf("BuildRepoScoped failed: %s", res.Error)
+	}
+	if res.BuildKind != "scoped_custom" {
+		t.Fatalf("expected BuildKind=scoped_custom, got %q", res.BuildKind)
+	}
+	raw, _ := os.ReadFile(argsFile)
+	got := string(raw)
+	if !strings.Contains(got, "--update") || !strings.Contains(got, "/openwiki/workflows/settlement.md") || !strings.Contains(got, "src/settlement/") {
+		t.Fatalf("expected scoped --update args with target page and seedPaths, got:\n%s", got)
+	}
+}
+
+func TestStep05RematerializesHumanStaticPagesAfterInitWipe(t *testing.T) {
+	tmpDir := t.TempDir()
+	repoDir := filepath.Join(tmpDir, "repo-init-static")
+	wikiDir := filepath.Join(repoDir, "openwiki")
+	staticDir := filepath.Join(tmpDir, "static")
+	_ = os.MkdirAll(repoDir, 0o755)
+
+	fakeCLI := filepath.Join(tmpDir, "fake-openwiki.sh")
+	// Simulate v0.9.0 --init wiping openwiki/ and creating only quickstart.md
+	script := "#!/usr/bin/env bash\nrm -rf openwiki/*\nmkdir -p openwiki\necho '# Quickstart' > openwiki/quickstart.md\necho '{\"status\":\"complete\",\"mode\":\"init\"}' > openwiki/.last-update.json\nexit 0\n"
+	_ = os.WriteFile(fakeCLI, []byte(script), 0o755)
+
+	b := NewBuilder(fakeCLI, filepath.Join(tmpDir, "vendor"), filepath.Join(tmpDir, "dist"), staticDir, "zh-CN")
+	b.SetHumanStaticMaterializer(func(repoID, targetWikiDir string) (int, error) {
+		dst := filepath.Join(targetWikiDir, "knowledge", "ops", "runbook.md")
+		_ = os.MkdirAll(filepath.Dir(dst), 0o755)
+		_ = os.WriteFile(dst, []byte("---\ntype: Knowledge\ntitle: Runbook\n---\n\n# Runbook\n"), 0o644)
+		return 1, nil
+	})
+
+	res := b.BuildRepoWithModeCtx(context.Background(), 0, "repo-init-static", repoDir, wikiDir, BuildModeFull)
+	if !res.Success {
+		t.Fatalf("expected init build to succeed, got %s", res.Error)
+	}
+	if _, err := os.Stat(filepath.Join(wikiDir, "knowledge", "ops", "runbook.md")); err != nil {
+		t.Fatalf("expected human_static page rematerialized after init wipe: %v", err)
+	}
+}
+
+func TestGitSafeSyncInstructionsPreservesTrackedFileOnPull(t *testing.T) {
+	if _, err := os.Stat("/usr/bin/git"); err != nil {
+		if _, err2 := os.Stat("/opt/homebrew/bin/git"); err2 != nil {
+			t.Skip("git not found")
+		}
+	}
+	tmpDir := t.TempDir()
+	remoteDir := filepath.Join(tmpDir, "remote.git")
+	localDir := filepath.Join(tmpDir, "local")
+
+	run := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+		}
+	}
+
+	_ = os.MkdirAll(remoteDir, 0o755)
+	run(remoteDir, "init", "--bare")
+	run(tmpDir, "clone", remoteDir, localDir)
+	_ = os.MkdirAll(filepath.Join(localDir, "openwiki"), 0o755)
+	_ = os.WriteFile(filepath.Join(localDir, "openwiki", "INSTRUCTIONS.md"), []byte("repo default\n"), 0o644)
+	run(localDir, "add", ".")
+	run(localDir, "commit", "-m", "init with tracked INSTRUCTIONS.md")
+	run(localDir, "push", "origin", "HEAD:main")
+
+	// Simulate Portal writing custom instructions locally before a subsequent pull
+	_ = os.WriteFile(filepath.Join(localDir, "openwiki", "INSTRUCTIONS.md"), []byte("portal override\n"), 0o644)
+
+	// Another clone pushes an upstream commit touching INSTRUCTIONS.md
+	otherDir := filepath.Join(tmpDir, "other")
+	run(tmpDir, "clone", remoteDir, otherDir)
+	_ = os.WriteFile(filepath.Join(otherDir, "openwiki", "INSTRUCTIONS.md"), []byte("upstream v2\n"), 0o644)
+	run(otherDir, "add", ".")
+	run(otherDir, "commit", "-m", "upstream update")
+	run(otherDir, "push", "origin", "HEAD:main")
+
+	// Restoring tracked INSTRUCTIONS.md before pull avoids dirty-tree conflict
+	RestoreTrackedInstructionsBeforePull(localDir)
+	if err := GitPull(localDir, "main"); err != nil {
+		t.Fatalf("GitPull failed after RestoreTrackedInstructionsBeforePull: %v", err)
+	}
+	// After pull, SyncRepoInstructionsBeforeBuild reapplies DB override
+	if err := SyncRepoInstructionsBeforeBuild(localDir, filepath.Join(localDir, "openwiki"), "portal override v2"); err != nil {
+		t.Fatalf("SyncRepoInstructionsBeforeBuild failed: %v", err)
+	}
+	raw, _ := os.ReadFile(filepath.Join(localDir, "openwiki", "INSTRUCTIONS.md"))
+	if string(raw) != "portal override v2\n" {
+		t.Fatalf("expected portal override v2, got %q", string(raw))
+	}
+}

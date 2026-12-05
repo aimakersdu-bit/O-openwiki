@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -109,6 +110,105 @@ func (p *BuildPipeline) SetLogBaseDir(dir string) {
 	p.logBaseDir = dir
 }
 
+var (
+	ErrRepoNotInitializedForScopedUpdate = errors.New("repository wiki is not initialized or has an interrupted init run; run full init first")
+	ErrBuildAlreadyInProgress            = errors.New("build already in progress for repository")
+)
+
+// ExecuteScopedPage runs a targeted v0.9.0 Scoped Update Mandate for a single custom AI page,
+// protected by the per-repo runningBuilds mutex and rate limiter slot.
+func (p *BuildPipeline) ExecuteScopedPage(ctx context.Context, repo *db.Repo, page *db.RepoCustomPage) (*PipelineResult, error) {
+	if repo == nil || page == nil {
+		return nil, fmt.Errorf("repo and page are required")
+	}
+	wikiDir := repo.WikiDir
+	if wikiDir == "" {
+		wikiDir = filepath.Join(repo.LocalPath, "openwiki")
+	}
+	if !p.builder.IsWikiComplete(wikiDir) || HasInterruptedInitRun(wikiDir) {
+		return nil, ErrRepoNotInitializedForScopedUpdate
+	}
+
+	p.mu.Lock()
+	if activeID, running := p.runningBuilds[repo.ID]; running {
+		p.mu.Unlock()
+		return nil, fmt.Errorf("%w (build_id=%d)", ErrBuildAlreadyInProgress, activeID)
+	}
+	buildID, err := p.db.CreateBuild(repo.ID, "", "running")
+	if err != nil {
+		p.mu.Unlock()
+		return nil, fmt.Errorf("create build record: %w", err)
+	}
+	p.runningBuilds[repo.ID] = buildID
+	p.mu.Unlock()
+
+	defer func() {
+		p.mu.Lock()
+		delete(p.runningBuilds, repo.ID)
+		p.mu.Unlock()
+	}()
+
+	var slot int
+	if p.rateLimiter != nil {
+		var sErr error
+		slot, sErr = p.rateLimiter.AcquireSlot(ctx)
+		if sErr != nil {
+			p.finishBuild(buildID, "failed", "", sErr.Error())
+			return nil, sErr
+		}
+		defer p.rateLimiter.ReleaseSlot(slot)
+	}
+
+	startTime := time.Now()
+	_ = SyncRepoInstructionsBeforeBuild(repo.LocalPath, wikiDir, repo.CustomInstructions)
+	scopedPrompt := BuildScopedUpdatePrompt(page.DocPath, page.Title, page.SeedPaths, page.Prompt)
+
+	buildRes := p.builder.BuildRepoScoped(ctx, buildID, repo.ID, repo.LocalPath, wikiDir, scopedPrompt, func(currentLog string) {
+		_ = p.db.UpdateBuildLog(buildID, currentLog, "")
+	})
+
+	durationSec := int(time.Since(startTime).Seconds())
+	if durationSec <= 0 {
+		durationSec = 1
+	}
+
+	finalStatus := "completed"
+	if !buildRes.Success {
+		finalStatus = "failed"
+	}
+	var promptTokens, completionTokens, totalTokens int64
+	var retries int
+	if p.llmProxy != nil {
+		if usage, ok := p.llmProxy.PopBuildUsage(fmt.Sprintf("%d", buildID)); ok && usage.TotalTokens > 0 {
+			promptTokens = int64(usage.PromptTokens)
+			completionTokens = int64(usage.CompletionTokens)
+			totalTokens = int64(usage.TotalTokens)
+			retries = usage.RateLimitedRetries
+		}
+	}
+	if totalTokens == 0 {
+		promptTokens, completionTokens, totalTokens = ParseTokenUsage(buildRes.Log)
+	}
+
+	_ = p.db.FinishBuildWithTokens(buildID, finalStatus, buildRes.Log, buildRes.Error, promptTokens, completionTokens, totalTokens, 0, retries)
+	_ = p.db.UpdateBuildTelemetry(buildID, "scoped_custom", buildRes.PagesUpdated, buildRes.PagesDeferred)
+	if buildRes.Success {
+		_ = p.db.MarkRepoCustomPageGenerated(repo.ID, page.ID)
+	}
+
+	return &PipelineResult{
+		Success:            buildRes.Success,
+		Status:             finalStatus,
+		Log:                buildRes.Log,
+		Error:              buildRes.Error,
+		PromptTokens:       promptTokens,
+		CompletionTokens:   completionTokens,
+		TotalTokens:        totalTokens,
+		RateLimitedRetries: retries,
+		DurationSec:        durationSec,
+		GitHead:            buildRes.GitHead,
+	}, nil
+}
 // Execute runs the build pipeline for a repository using the default BuildModeFull.
 func (p *BuildPipeline) Execute(ctx context.Context, repo *db.Repo, force bool, slot int, onProgress PipelineProgressCallback) (*PipelineResult, error) {
 	return p.ExecuteWithMode(ctx, repo, force, slot, BuildModeFull, onProgress)
@@ -269,24 +369,27 @@ func (p *BuildPipeline) ExecuteWithMode(ctx context.Context, repo *db.Repo, forc
 			logBuf.WriteString(regenMsg)
 			log.Printf("[pipeline][%s] %s", repo.ID, strings.TrimSpace(regenMsg))
 			_ = p.db.UpdateBuildLog(buildID, logBuf.String(), "")
-		} else if err := GitPull(repo.LocalPath, repo.Branch); err != nil {
-			errStr := fmt.Sprintf("git pull failed: %v", err)
-			logBuf.WriteString(errStr + "\n")
-			p.finishBuild(buildID, "failed", logBuf.String(), errStr)
-			return &PipelineResult{
-				Success:     false,
-				Status:      "failed",
-				Log:         logBuf.String(),
-				Error:       errStr,
-				DurationSec: int(time.Since(startTime).Seconds()),
-			}, nil
 		} else {
+			RestoreTrackedInstructionsBeforePull(repo.LocalPath)
+			if err := GitPull(repo.LocalPath, repo.Branch); err != nil {
+				errStr := fmt.Sprintf("git pull failed: %v", err)
+				logBuf.WriteString(errStr + "\n")
+				p.finishBuild(buildID, "failed", logBuf.String(), errStr)
+				return &PipelineResult{
+					Success:     false,
+					Status:      "failed",
+					Log:         logBuf.String(),
+					Error:       errStr,
+					DurationSec: int(time.Since(startTime).Seconds()),
+				}, nil
+			}
 			logBuf.WriteString("Git pull completed successfully.\n")
 			_ = p.db.UpdateBuildLog(buildID, logBuf.String(), "")
 		}
 	} else {
 		logBuf.WriteString("Forced build triggered. Pulling latest code...\n")
 		_ = p.db.UpdateBuildLog(buildID, logBuf.String(), "")
+		RestoreTrackedInstructionsBeforePull(repo.LocalPath)
 		if err := GitPull(repo.LocalPath, repo.Branch); err != nil {
 			msg := fmt.Sprintf("Git pull warning: %v (continuing with local code)\n", err)
 			logBuf.WriteString(msg)
@@ -295,6 +398,10 @@ func (p *BuildPipeline) ExecuteWithMode(ctx context.Context, repo *db.Repo, forc
 			logBuf.WriteString("Git pull completed successfully.\n")
 			_ = p.db.UpdateBuildLog(buildID, logBuf.String(), "")
 		}
+	}
+
+	if err := SyncRepoInstructionsBeforeBuild(repo.LocalPath, repo.WikiDir, repo.CustomInstructions); err != nil {
+		log.Printf("[pipeline][%s] warning: failed to sync INSTRUCTIONS.md: %v", repo.ID, err)
 	}
 
 	if onProgress != nil {

@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/openwiki/orchestrator/internal/db"
 )
 
 // BuildMode specifies the execution granularity for building a repository wiki.
@@ -48,6 +50,16 @@ type Builder struct {
 	runSoftBudgetSet  bool
 	maxPagesPerRun    int // optional cap on pages per run (0 = unlimited)
 	maxPagesPerRunSet bool
+
+	humanStaticMaterializer func(repoID, wikiDir string) (int, error)
+}
+
+// SetHumanStaticMaterializer registers a callback that rematerializes DB-backed human_static pages
+// into <wikiDir>/knowledge/ during Step 0.5 (protecting them from --init wipes).
+func (b *Builder) SetHumanStaticMaterializer(fn func(repoID, wikiDir string) (int, error)) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.humanStaticMaterializer = fn
 }
 
 // NewBuilder creates a new Builder instance.
@@ -140,11 +152,15 @@ func (b *Builder) GetLLMTimeoutSec() int {
 
 // BuildResult holds the outcome of a build.
 type BuildResult struct {
-	Success bool
-	Partial bool // true when framework docs were published while detail subpages were deferred to nightly update
-	Log     string
-	Error   string
-	GitHead string
+	Success       bool
+	Partial       bool // true when framework docs were published while detail subpages were deferred to nightly update
+	Log           string
+	Error         string
+	GitHead       string
+	BuildKind     string
+	PagesUpdated  int
+	PagesDeferred int
+	IsNoop        bool
 }
 
 // BuildRepo runs the full build pipeline for a single repository:
@@ -585,12 +601,22 @@ func (b *Builder) BuildRepoWithModeCtx(ctx context.Context, buildID int64, repoI
 		b.logStep(repoID, "Knowledge-only build mode active: skipping openwiki code --init", &logBuf, onProgress...)
 	}
 
-	// Step 0.5: Knowledge Ingestion (doc/knowledge -> openwiki/knowledge, symlink-based, non-invasive)
+	// Step 0.5: Knowledge Ingestion (doc/knowledge + DB human_static -> openwiki/knowledge)
 	b.logStep(repoID, "=== Step 0.5: Knowledge Ingestion ===", &logBuf, onProgress...)
 	if ingested := b.ingestKnowledge(repoID, repoPath, &logBuf, onProgress...); ingested {
 		b.logStep(repoID, "Knowledge documents linked to openwiki/knowledge/", &logBuf, onProgress...)
 	} else {
-		b.logStep(repoID, "No doc/knowledge directory found, skipping knowledge ingestion", &logBuf, onProgress...)
+		b.logStep(repoID, "No doc/knowledge directory found, skipping git knowledge ingestion", &logBuf, onProgress...)
+	}
+	b.mu.RLock()
+	matFn := b.humanStaticMaterializer
+	b.mu.RUnlock()
+	if matFn != nil {
+		if count, mErr := matFn(repoID, wikiDir); mErr != nil {
+			b.logStep(repoID, fmt.Sprintf("WARNING: failed to materialize DB human_static pages: %v", mErr), &logBuf, onProgress...)
+		} else if count > 0 {
+			b.logStep(repoID, fmt.Sprintf("Materialized %d DB human_static knowledge page(s) into openwiki/knowledge/", count), &logBuf, onProgress...)
+		}
 	}
 
 	// Step 1: Run openwiki code --update --print --language <lang> (skip if init just ran or in knowledge-only mode)
@@ -617,63 +643,151 @@ func (b *Builder) BuildRepoWithModeCtx(ctx context.Context, buildID int64, repoI
 	head, _ := GitCurrentHead(repoPath)
 	result.GitHead = head
 
-	// Step 2: Export graph.json into staging directory
-	b.logStep(repoID, "=== Step 2: Export graph.json ===", &logBuf, onProgress...)
-	if err := b.exportGraph(wikiDir, stagingDir, &logBuf); err != nil {
-		b.logStep(repoID, fmt.Sprintf("graph export failed: %v", err), &logBuf, onProgress...)
-		// Non-fatal: continue with other steps
-	} else {
-		b.logStep(repoID, "graph.json exported successfully", &logBuf, onProgress...)
+	// Step 2~5: Export graph, copy visualizer/vendor assets, and atomic swap
+	b.exportAndSwapStatic(repoID, wikiDir, stagingDir, finalStaticDir, &logBuf, onProgress...)
+
+	result.Success = true
+	result.Log = logBuf.String()
+	b.logStep(repoID, "=== BUILD SUCCESSFUL ===", &logBuf, onProgress...)
+	return result
+}
+
+// SyncRepoInstructionsBeforeBuild applies custom DB instructions to <wikiDir>/INSTRUCTIONS.md
+// after git pull completes. If customInstructions is empty and INSTRUCTIONS.md is tracked in Git,
+// the repository-owned file is preserved.
+func SyncRepoInstructionsBeforeBuild(repoPath, wikiDir, customInstructions string) error {
+	if strings.TrimSpace(customInstructions) == "" && IsGitTrackedFile(repoPath, "openwiki/INSTRUCTIONS.md") {
+		return nil
+	}
+	return db.SyncRepoInstructionsFile(wikiDir, customInstructions)
+}
+
+// BuildScopedUpdatePrompt formats a v0.9.0 Scoped Update Mandate targeting a single custom wiki page.
+func BuildScopedUpdatePrompt(docPath, title string, seedPaths []string, userPrompt string) string {
+	var sb strings.Builder
+	sb.WriteString("Scoped custom page request: Document ONLY the page ")
+	sb.WriteString(docPath)
+	if strings.TrimSpace(title) != "" {
+		sb.WriteString(" (Title: ")
+		sb.WriteString(strings.TrimSpace(title))
+		sb.WriteString(")")
+	}
+	sb.WriteString(". Preserve all unrelated existing pages and framing; only update cross-references/navigation if required.\n")
+	if len(seedPaths) > 0 {
+		sb.WriteString("Focus on repository seedPaths: ")
+		sb.WriteString(strings.Join(seedPaths, ", "))
+		sb.WriteString("\n")
+	}
+	if strings.TrimSpace(userPrompt) != "" {
+		sb.WriteString("Requirements:\n")
+		sb.WriteString(strings.TrimSpace(userPrompt))
+		sb.WriteString("\n")
+	}
+	return sb.String()
+}
+
+// BuildRepoScoped executes a targeted v0.9.0 Scoped Update Mandate for a single custom wiki page,
+// followed by static graph export and atomic site swap.
+func (b *Builder) BuildRepoScoped(ctx context.Context, buildID int64, repoID, repoPath, wikiDir, scopedPrompt string, onProgress ...func(string)) *BuildResult {
+	var logBuf strings.Builder
+	result := &BuildResult{BuildKind: "scoped_custom"}
+
+	lang := b.DefaultLanguage
+	if lang == "" {
+		lang = "zh-CN"
+	}
+	if wikiDir == "" {
+		wikiDir = filepath.Join(repoPath, "openwiki")
 	}
 
-	// Step 3: Copy visualizer frontend assets into staging directory
-	b.logStep(repoID, "=== Step 3: Copy visualizer assets ===", &logBuf, onProgress...)
-	if err := b.copyVisualizerAssets(stagingDir, &logBuf); err != nil {
-		b.logStep(repoID, fmt.Sprintf("copy visualizer assets failed: %v", err), &logBuf, onProgress...)
-	} else {
-		b.logStep(repoID, "visualizer assets copied successfully", &logBuf, onProgress...)
-	}
-	b.copyKnowledgeAssets(wikiDir, stagingDir, &logBuf)
+	finalStaticDir := filepath.Join(b.StaticOutputDir, repoID)
+	defer InvalidateCompletenessCache(finalStaticDir, wikiDir)
+	stagingDir := filepath.Join(b.StaticOutputDir, fmt.Sprintf("%s_scoped_%d", strings.ReplaceAll(repoID, "/", "_"), time.Now().UnixNano()))
 
-	// Step 4: Copy vendor libraries (intranet offline) into staging directory
-	b.logStep(repoID, "=== Step 4: Copy vendor libraries ===", &logBuf, onProgress...)
-	if err := b.copyVendorAssets(stagingDir, &logBuf); err != nil {
-		b.logStep(repoID, fmt.Sprintf("copy vendor assets failed: %v", err), &logBuf, onProgress...)
-	} else {
-		b.logStep(repoID, "vendor libraries copied successfully", &logBuf, onProgress...)
+	tmpRootDir, baseOpenwiki := resolveSiblingTmpDir()
+	_ = os.MkdirAll(tmpRootDir, 0o755)
+	safeRepoName := strings.ReplaceAll(strings.ReplaceAll(repoID, "/", "_"), "\\", "_")
+	taskHomeDir := filepath.Join(tmpRootDir, fmt.Sprintf("scoped_%d_%s_%d", buildID, safeRepoName, time.Now().UnixNano()))
+	if err := os.MkdirAll(taskHomeDir, 0o700); err != nil {
+		taskHomeDir = ""
+	} else if baseOpenwiki != "" {
+		if envData, err := os.ReadFile(filepath.Join(baseOpenwiki, ".env")); err == nil {
+			_ = os.WriteFile(filepath.Join(taskHomeDir, ".env"), envData, 0o600)
+		}
 	}
 
-	// Step 5: Atomic Directory Swap (Zero-Downtime Release)
-	b.logStep(repoID, "=== Step 5: Atomic directory swap ===", &logBuf, onProgress...)
+	defer func() {
+		_ = os.RemoveAll(stagingDir)
+		if taskHomeDir != "" && result.Success && result.Error == "" {
+			_ = os.RemoveAll(taskHomeDir)
+		}
+		result.Log = logBuf.String()
+	}()
+
+	b.logStep(repoID, fmt.Sprintf("=== Scoped Custom Page Build: openwiki code --update --print --language %s ===", lang), &logBuf, onProgress...)
+	cmd := b.createOpenWikiCmdWithHome(buildID, taskHomeDir, repoPath, "code", "--update", "--print", "--language", lang, scopedPrompt)
+	if err := b.runCommandWithStreaming(ctx, cmd, repoID, &logBuf, onProgress...); err != nil {
+		result.Error = fmt.Sprintf("scoped openwiki update failed: %v", err)
+		b.logStep(repoID, "ERROR: "+result.Error, &logBuf, onProgress...)
+		return result
+	}
+
+	head, _ := GitCurrentHead(repoPath)
+	result.GitHead = head
+	result.PagesUpdated = 1
+	b.exportAndSwapStatic(repoID, wikiDir, stagingDir, finalStaticDir, &logBuf, onProgress...)
+	result.Success = true
+	b.logStep(repoID, "=== SCOPED BUILD SUCCESSFUL ===", &logBuf, onProgress...)
+	return result
+}
+
+func (b *Builder) exportAndSwapStatic(repoID, wikiDir, stagingDir, finalStaticDir string, logBuf *strings.Builder, onProgress ...func(string)) {
+	b.logStep(repoID, "=== Step 2: Export graph.json ===", logBuf, onProgress...)
+	if err := b.exportGraph(wikiDir, stagingDir, logBuf); err != nil {
+		b.logStep(repoID, fmt.Sprintf("graph export failed: %v", err), logBuf, onProgress...)
+	} else {
+		b.logStep(repoID, "graph.json exported successfully", logBuf, onProgress...)
+	}
+
+	b.logStep(repoID, "=== Step 3: Copy visualizer assets ===", logBuf, onProgress...)
+	if err := b.copyVisualizerAssets(stagingDir, logBuf); err != nil {
+		b.logStep(repoID, fmt.Sprintf("copy visualizer assets failed: %v", err), logBuf, onProgress...)
+	} else {
+		b.logStep(repoID, "visualizer assets copied successfully", logBuf, onProgress...)
+	}
+	b.copyKnowledgeAssets(wikiDir, stagingDir, logBuf)
+
+	b.logStep(repoID, "=== Step 4: Copy vendor libraries ===", logBuf, onProgress...)
+	if err := b.copyVendorAssets(stagingDir, logBuf); err != nil {
+		b.logStep(repoID, fmt.Sprintf("copy vendor assets failed: %v", err), logBuf, onProgress...)
+	} else {
+		b.logStep(repoID, "vendor libraries copied successfully", logBuf, onProgress...)
+	}
+
+	b.logStep(repoID, "=== Step 5: Atomic directory swap ===", logBuf, onProgress...)
 	b.EnsureStaticPermissions(stagingDir)
-	if err := os.MkdirAll(filepath.Dir(finalStaticDir), 0755); err != nil {
-		b.logStep(repoID, fmt.Sprintf("mkdir static base failed: %v", err), &logBuf, onProgress...)
+	if err := os.MkdirAll(filepath.Dir(finalStaticDir), 0o755); err != nil {
+		b.logStep(repoID, fmt.Sprintf("mkdir static base failed: %v", err), logBuf, onProgress...)
 	}
 	oldDir := finalStaticDir + "_old"
 	_ = os.RemoveAll(oldDir)
 
 	if _, err := os.Stat(finalStaticDir); err == nil {
 		if err := os.Rename(finalStaticDir, oldDir); err != nil {
-			b.logStep(repoID, fmt.Sprintf("rename active static dir failed: %v", err), &logBuf, onProgress...)
+			b.logStep(repoID, fmt.Sprintf("rename active static dir failed: %v", err), logBuf, onProgress...)
 		}
 	}
 
 	if err := os.Rename(stagingDir, finalStaticDir); err != nil {
-		b.logStep(repoID, fmt.Sprintf("atomic swap staging to final failed: %v", err), &logBuf, onProgress...)
-		// Rollback if rename failed
+		b.logStep(repoID, fmt.Sprintf("atomic swap staging to final failed: %v", err), logBuf, onProgress...)
 		if _, errOld := os.Stat(oldDir); errOld == nil {
 			_ = os.Rename(oldDir, finalStaticDir)
 		}
 	} else {
 		_ = os.RemoveAll(oldDir)
 		b.EnsureStaticPermissions(finalStaticDir)
-		b.logStep(repoID, "atomic swap completed successfully", &logBuf, onProgress...)
+		b.logStep(repoID, "atomic swap completed successfully", logBuf, onProgress...)
 	}
-
-	result.Success = true
-	result.Log = logBuf.String()
-	b.logStep(repoID, "=== BUILD SUCCESSFUL ===", &logBuf, onProgress...)
-	return result
 }
 
 // DeployVisualizer populates staticDir with graph.json, index.html, client.js, client-lib.js and vendor assets for wikiDir.
