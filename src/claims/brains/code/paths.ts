@@ -93,12 +93,10 @@ export function normalizeWikiToolPagePath(page: string): string {
 }
 
 /**
- * Determines whether a virtual Markdown path owns code-brain claim state.
- *
- * @param page - Canonical or candidate virtual page path.
- * @returns Whether the page receives a `.claims` sidecar.
+ * Determines whether a virtual Markdown path is a non-structural wiki page
+ * (including protected `/openwiki/knowledge/*.md` pages, excluding `.claims/` and reserved files).
  */
-export function isGroundedWikiPage(page: string): boolean {
+export function isWikiMarkdownPage(page: string): boolean {
   const slashed = page.replace(/\\/gu, "/");
   if (hasTraversalSegment(slashed)) {
     return false;
@@ -109,11 +107,26 @@ export function isGroundedWikiPage(page: string): boolean {
   const segments = normalizedLower.split("/");
   return (
     normalized.startsWith("/openwiki/") &&
-    !normalizedLower.startsWith(PROTECTED_HUMAN_WIKI_PREFIX) &&
     normalized.endsWith(".md") &&
     !segments.includes(CLAIMS_DIRECTORY) &&
     !RESERVED_WIKI_FILES.has(basename)
   );
+}
+
+/**
+ * Determines whether a virtual Markdown path owns code-brain claim state.
+ *
+ * @param page - Canonical or candidate virtual page path.
+ * @returns Whether the page receives a `.claims` sidecar.
+ */
+export function isGroundedWikiPage(page: string): boolean {
+  if (!isWikiMarkdownPage(page)) {
+    return false;
+  }
+  const normalizedLower = path.posix
+    .normalize(`/${page.replace(/\\/gu, "/").replace(/^\/+/, "")}`)
+    .toLowerCase();
+  return !normalizedLower.startsWith(PROTECTED_HUMAN_WIKI_PREFIX);
 }
 
 /**

@@ -1,6 +1,9 @@
 import { marked, type Token, type Tokens } from "marked";
 import { ClaimsStore } from "../claims/brains/code/store.js";
-import { normalizeWikiPagePath } from "../claims/brains/code/paths.js";
+import {
+  isWikiMarkdownPage,
+  normalizeWikiToolPagePath,
+} from "../claims/brains/code/paths.js";
 import { parseFrontmatterFields } from "../okf/frontmatter.js";
 import {
   resolveReadableWiki,
@@ -558,9 +561,9 @@ export async function searchWiki(
   const units: SearchUnit[] = [];
   for (const wiki of scope.wikis) {
     const store = new ClaimsStore(wiki.root);
-    for (const page of await store.discoverPages()) {
+    for (const page of await store.discoverRetrievablePages()) {
       if (!isRetrievableWikiPage(page)) continue;
-      const markdown = await store.readMarkdown(page);
+      const markdown = await store.readRetrievableMarkdown(page);
       units.push(...searchUnits(markdown, page, terms, wiki.id));
     }
   }
@@ -613,9 +616,19 @@ async function rankSearchUnits(
   const { DatabaseSync } = await import("node:sqlite");
   const database = new DatabaseSync(":memory:");
   try {
-    database.exec(
-      "CREATE VIRTUAL TABLE units USING fts5(title, description, heading, prose, identifiers, tokenize='porter unicode61')",
-    );
+    try {
+      database.exec(
+        "CREATE VIRTUAL TABLE units USING fts5(title, description, heading, prose, identifiers, tokenize='porter unicode61')",
+      );
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        error.message.includes("no such module: fts5")
+      ) {
+        return rankSearchUnitsFallback(units, terms, paths, limit, includeWiki);
+      }
+      throw error;
+    }
     const insert = database.prepare(
       "INSERT INTO units(rowid, title, description, heading, prose, identifiers) VALUES (?, ?, ?, ?, ?, ?)",
     );
@@ -731,7 +744,7 @@ export async function readWikiSections(
   const normalizedPage = normalizeRetrievableWikiPage(request.page);
   const requested = request.sections.map(normalizeSectionAnchor);
   const store = new ClaimsStore(selectedWiki.root);
-  const markdown = await store.readMarkdown(normalizedPage);
+  const markdown = await store.readRetrievableMarkdown(normalizedPage);
   const body = markdownBody(markdown);
   const tokens = marked.lexer(body);
   const available = new Map(
@@ -1038,10 +1051,84 @@ function relevantExcerpt(raw: string, terms: readonly string[]): string {
  * @param query - Validated natural-language search query.
  * @returns Normalized terms safe to quote as FTS data.
  */
+function expandCjkBigrams(text: string): string {
+  const tokens: string[] = [];
+  for (const run of text.match(/[\u4E00-\u9FFF\u3400-\u4DBF]{2,}/gu) ?? []) {
+    for (let i = 0; i < run.length - 1; i++) {
+      tokens.push(run.slice(i, i + 2));
+    }
+  }
+  return tokens.length ? `${text} ${tokens.join(" ")}` : text;
+}
+
+function rankSearchUnitsFallback(
+  units: SearchUnit[],
+  terms: readonly string[],
+  paths: readonly string[],
+  limit: number,
+  includeWiki: boolean,
+): WikiSearchResults {
+  const scored: { index: number; coverage: number; score: number }[] = [];
+  units.forEach((unit, index) => {
+    const fields = [
+      {
+        weight: 8,
+        text: unit.introductionOnly
+          ? ""
+          : normalizeSearchText(unit.title).toLowerCase(),
+      },
+      {
+        weight: 4,
+        text: unit.introductionOnly
+          ? ""
+          : normalizeSearchText(unit.description).toLowerCase(),
+      },
+      { weight: 6, text: normalizeSearchText(unit.heading).toLowerCase() },
+      { weight: 1, text: normalizeSearchText(unit.prose).toLowerCase() },
+      {
+        weight: 3,
+        text: unit.introductionOnly
+          ? ""
+          : normalizeSearchText(unit.identifiers).toLowerCase(),
+      },
+    ];
+    let coverage = 0;
+    let score = 0;
+    for (const term of terms) {
+      let termScore = 0;
+      for (const field of fields) {
+        if (field.text.includes(term)) {
+          termScore += field.weight;
+        }
+      }
+      if (termScore > 0) {
+        coverage += 1;
+        score += termScore;
+      }
+    }
+    if (coverage > 0) {
+      scored.push({ index, coverage, score });
+    }
+  });
+  const pathScores = units.map((unit) => pathMatchCount(unit, paths));
+  scored.sort(
+    (left, right) =>
+      pathScores[right.index] - pathScores[left.index] ||
+      right.coverage - left.coverage ||
+      right.score - left.score ||
+      left.index - right.index,
+  );
+  return {
+    results: scored
+      .slice(0, limit)
+      .map(({ index }) => renderSearchResult(units[index], includeWiki)),
+  };
+}
+
 function queryTerms(query: string): string[] {
   const all = [
     ...new Set(
-      normalizeSearchText(query)
+      expandCjkBigrams(normalizeSearchText(query))
         .toLowerCase()
         .match(/[\p{L}\p{N}_]+/gu) ?? [],
     ),
@@ -1057,10 +1144,11 @@ function queryTerms(query: string): string[] {
  * @returns Text containing both original and split token forms.
  */
 function normalizeSearchText(text: string): string {
-  return `${text} ${text
+  const expanded = `${text} ${text
     .replace(/([\p{Ll}\d])([\p{Lu}])/gu, "$1 $2")
     .replace(/([\p{Lu}])([\p{Lu}][\p{Ll}])/gu, "$1 $2")
     .replace(/[_./:#-]+/gu, " ")}`;
+  return expandCjkBigrams(expanded);
 }
 
 /**
@@ -1116,12 +1204,13 @@ function repositoryPathFromResource(value: string): string {
 function normalizeRetrievableWikiPage(page: string): string {
   let normalized: string;
   try {
-    normalized = normalizeWikiPagePath(page);
+    normalized = normalizeWikiToolPagePath(page);
   } catch {
     throw new WikiRetrievalError(INVALID_WIKI_PAGE_MESSAGE);
   }
   if (
     page.trim().length > WIKI_RETRIEVAL_LIMITS.pageCharacters ||
+    !isWikiMarkdownPage(normalized) ||
     !isRetrievableWikiPage(normalized)
   ) {
     throw new WikiRetrievalError(INVALID_WIKI_PAGE_MESSAGE);

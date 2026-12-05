@@ -19,7 +19,9 @@ import {
 import {
   CLAIMS_DIRECTORY,
   isGroundedWikiPage,
+  isWikiMarkdownPage,
   normalizeWikiPagePath,
+  normalizeWikiToolPagePath,
   toClaimsSidecarRelativePath,
   toRepositoryPagePath,
 } from "./paths.js";
@@ -134,6 +136,24 @@ export class ClaimsStore {
   }
 
   /**
+   * Discovers all retrievable Markdown pages under `/openwiki/`, including
+   * protected human-authored `/openwiki/knowledge/*.md` pages.
+   *
+   * @returns Stable-order virtual page paths.
+   */
+  async discoverRetrievablePages(): Promise<string[]> {
+    const wikiDir = await this.resolveExistingDirectory(this.wikiDir);
+    if (!wikiDir) {
+      return [];
+    }
+    const files = await collectRegularFiles(wikiDir, false);
+    return files
+      .map((file) => `/openwiki/${file.replace(/\\/gu, "/")}`)
+      .filter(isWikiMarkdownPage)
+      .sort((left, right) => left.localeCompare(right));
+  }
+
+  /**
    * Discovers persisted sidecars, including orphans.
    *
    * @returns Stable-order virtual page paths represented by sidecars.
@@ -242,7 +262,30 @@ export class ClaimsStore {
    */
   async readMarkdown(page: string): Promise<string> {
     const normalizedPage = normalizeWikiPagePath(page);
-    const pagePath = path.join(this.rootDir, toRepositoryPagePath(page));
+    return this.readValidatedMarkdown(normalizedPage, page);
+  }
+
+  /**
+   * Reads one retrievable Markdown page (including `/openwiki/knowledge/*.md`).
+   *
+   * @param page - Virtual retrievable-page path.
+   * @returns Exact UTF-8 Markdown bytes as text.
+   */
+  async readRetrievableMarkdown(page: string): Promise<string> {
+    const normalizedPage = normalizeWikiToolPagePath(page);
+    if (!isWikiMarkdownPage(normalizedPage)) {
+      throw new ClaimsPersistenceError(
+        `Wiki page is reserved or structural: ${page}`,
+      );
+    }
+    return this.readValidatedMarkdown(normalizedPage, page);
+  }
+
+  private async readValidatedMarkdown(
+    normalizedPage: string,
+    _page: string,
+  ): Promise<string> {
+    const pagePath = path.join(this.rootDir, normalizedPage.slice(1));
     const physicalPage = await this.resolveExistingRegularFile(pagePath);
     if (!physicalPage) {
       throw new ClaimsPageMissingError(

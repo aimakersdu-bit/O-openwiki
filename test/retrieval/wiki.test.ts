@@ -905,4 +905,33 @@ describe("repository wiki retrieval", () => {
       }),
     ).rejects.toThrow("Unknown section: missing");
   });
+
+  test("searchWiki supports CJK bigrams and retrieves /openwiki/knowledge pages", async () => {
+    const root = await createRoot();
+    await mkdir(path.join(root, "openwiki/knowledge"), { recursive: true });
+    await writeFile(
+      path.join(root, "openwiki/knowledge/billing-rules.md"),
+      page({
+        title: "资金清算对账链路",
+        description: "描述日终资金清算对账与异常挂账处理规范。",
+        source: "knowledge/billing-rules.md",
+        body: "## 异常挂账处理\n\n当对账金额不一致时触发人工复核。",
+      }),
+      "utf8",
+    );
+
+    const response = requireSearchResults(
+      await searchWiki(root, { query: "清算对账" }),
+    );
+    expect(response.results.length).toBeGreaterThan(0);
+    expect(response.results[0]?.ref.join(",")).toMatch(
+      /^openwiki\/knowledge\/billing-rules\.md#/,
+    );
+
+    const sections = await readWikiSections(root, {
+      page: "/openwiki/knowledge/billing-rules.md",
+      sections: ["异常挂账处理"],
+    });
+    expect(sections.sections[0]?.content).toContain("人工复核");
+  });
 });
