@@ -176,6 +176,12 @@ func (s *Scheduler) addJob(repo db.Repo) error {
 	return nil
 }
 
+// AddCustomCron registers an arbitrary cron job (e.g. daily dirty-project digest aggregation).
+func (s *Scheduler) AddCustomCron(spec string, fn func()) error {
+	_, err := s.cron.AddFunc(spec, fn)
+	return err
+}
+
 // RemoveRepoJob removes a registered cron entry for a repo.
 func (s *Scheduler) RemoveRepoJob(repoID string) {
 	s.mu.Lock()

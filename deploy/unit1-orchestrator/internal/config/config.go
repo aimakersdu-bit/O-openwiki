@@ -51,8 +51,12 @@ type Config struct {
 	GitHTTPPassword string `json:"git_http_password"`
 	GitHTTPToken    string `json:"git_http_token"`
 
-	// Inter-service HMAC Authentication
-	HMACSecret string `json:"hmac_secret"`
+	// Inter-service HMAC Authentication & Multi-repo Governance
+	HMACSecret           string `json:"hmac_secret"`
+	RequireHMAC          bool   `json:"require_hmac"`
+	MCPAuthRequired      bool   `json:"mcp_auth_required"`
+	ProjectWorkspaceMode string `json:"project_workspace_mode"`
+	OpenwikiHomeDir      string `json:"openwiki_home_dir"`
 }
 
 // DefaultConfig returns a Config with sensible defaults.
@@ -82,8 +86,10 @@ func DefaultConfig() *Config {
 		QAIdleTimeoutSec:    1800,
 		QAMaxActiveWorkers:  4,
 		QANodeMaxOldSpaceMB: 1024,
-		DefaultLanguage:  "zh-CN",
-		HMACSecret:       "openwiki-hmac-shared-secret",
+		DefaultLanguage:      "zh-CN",
+		HMACSecret:           "openwiki-hmac-shared-secret",
+		ProjectWorkspaceMode: "digest",
+		OpenwikiHomeDir:      filepath.Join(home, ".openwiki"),
 	}
 }
 
@@ -179,6 +185,20 @@ func overrideEnv(cfg *Config) {
 	}
 	if envSecret := os.Getenv("OPENWIKI_HMAC_SECRET"); envSecret != "" {
 		cfg.HMACSecret = envSecret
+	}
+	if v := strings.ToLower(strings.TrimSpace(os.Getenv("ORCHESTRATOR_REQUIRE_HMAC"))); v == "1" || v == "true" {
+		cfg.RequireHMAC = true
+	}
+	if v := strings.ToLower(strings.TrimSpace(os.Getenv("MCP_AUTH_REQUIRED"))); v == "1" || v == "true" {
+		cfg.MCPAuthRequired = true
+	}
+	if v := strings.TrimSpace(os.Getenv("OPENWIKI_PROJECT_WORKSPACE_MODE")); v != "" {
+		cfg.ProjectWorkspaceMode = v
+	}
+	if v := strings.TrimSpace(os.Getenv("OPENWIKI_CONFIG_DIR")); v != "" {
+		cfg.OpenwikiHomeDir = v
+	} else if v := strings.TrimSpace(os.Getenv("OPENWIKI_HOME")); v != "" {
+		cfg.OpenwikiHomeDir = v
 	}
 	if envTimeout := os.Getenv("LLM_TIMEOUT_SEC"); envTimeout != "" {
 		if sec, err := strconv.Atoi(envTimeout); err == nil && sec > 0 {

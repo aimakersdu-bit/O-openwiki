@@ -289,8 +289,9 @@ func (s *Server) routes() {
 		s.mux.Handle("/internal/llm/v1", s.llmProxy)
 	}
 
-	// LLM Quota & Dynamic Rate Limit Settings API
+	// LLM Quota & Project Defaults Settings API
 	s.mux.HandleFunc("/api/settings/llm-quota", s.handleLLMQuota)
+	s.mux.HandleFunc("/api/settings/project-defaults", s.handleProjectDefaults)
 
 	// Unified Git Credentials Settings API (Super Admin Only)
 	s.mux.HandleFunc("/api/settings/git-credentials", s.handleGitCredentials)
@@ -792,6 +793,56 @@ func (s *Server) handleLLMQuota(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte(`{"status":"ok","message":"llm quota settings updated successfully"}`))
 
+	default:
+		http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
+	}
+}
+
+func (s *Server) handleProjectDefaults(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	database := s.getDB()
+	switch r.Method {
+	case http.MethodGet:
+		mode, _ := database.GetSetting("project_workspace_mode", s.config.ProjectWorkspaceMode)
+		if mode == "" {
+			mode = "digest"
+		}
+		autoAgg, _ := database.GetSetting("project_auto_aggregate", "true")
+		json.NewEncoder(w).Encode(map[string]any{
+			"project_workspace_mode": mode,
+			"project_auto_aggregate": !strings.EqualFold(strings.TrimSpace(autoAgg), "false"),
+		})
+	case http.MethodPost, http.MethodPut:
+		authCtx := GetAuthContext(r)
+		if authCtx.Role != "super_admin" && authCtx.Role != "admin" {
+			http.Error(w, `{"error":"forbidden: super_admin/admin required"}`, http.StatusForbidden)
+			return
+		}
+		var req struct {
+			ProjectWorkspaceMode *string `json:"project_workspace_mode"`
+			ProjectAutoAggregate *bool   `json:"project_auto_aggregate"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, fmt.Sprintf(`{"error":"invalid json: %v"}`, err), http.StatusBadRequest)
+			return
+		}
+		if req.ProjectWorkspaceMode != nil {
+			m := strings.ToLower(strings.TrimSpace(*req.ProjectWorkspaceMode))
+			if m != "digest" && m != "symlink" {
+				http.Error(w, `{"error":"project_workspace_mode must be 'digest' or 'symlink'"}`, http.StatusBadRequest)
+				return
+			}
+			_ = database.SetSetting("project_workspace_mode", m)
+			s.config.ProjectWorkspaceMode = m
+		}
+		if req.ProjectAutoAggregate != nil {
+			val := "false"
+			if *req.ProjectAutoAggregate {
+				val = "true"
+			}
+			_ = database.SetSetting("project_auto_aggregate", val)
+		}
+		w.Write([]byte(`{"status":"ok"}`))
 	default:
 		http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
 	}

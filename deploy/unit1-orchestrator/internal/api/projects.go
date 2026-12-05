@@ -8,7 +8,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/openwiki/orchestrator/internal/db"
 	"github.com/openwiki/orchestrator/internal/project"
@@ -22,14 +24,25 @@ type ProjectRepoInput struct {
 }
 
 type CreateProjectRequest struct {
-	ID             string             `json:"id"`
-	Name           string             `json:"name"`
-	TriCode        string             `json:"tri_code,omitempty"`
-	Description    string             `json:"description"`
-	BusinessDomain string             `json:"business_domain"`
-	ArchitectureMD string             `json:"architecture_md"`
-	LocalPath      string             `json:"local_path,omitempty"`
-	Repos          []ProjectRepoInput `json:"repos,omitempty"`
+	ID              string             `json:"id"`
+	Name            string             `json:"name"`
+	TriCode         string             `json:"tri_code,omitempty"`
+	Description     string             `json:"description"`
+	BusinessDomain  string             `json:"business_domain"`
+	ArchitectureMD  string             `json:"architecture_md"`
+	LocalPath       string             `json:"local_path,omitempty"`
+	WorkspaceMode   string             `json:"workspace_mode,omitempty"`
+	Visibility      string             `json:"visibility,omitempty"`
+	KnowledgeGitURL string             `json:"knowledge_git_url,omitempty"`
+	KnowledgeBranch string             `json:"knowledge_branch,omitempty"`
+	CustomPrompt    string             `json:"custom_prompt,omitempty"`
+	Repos           []ProjectRepoInput `json:"repos,omitempty"`
+}
+
+// ProjectBuildOptions controls digest build behavior.
+type ProjectBuildOptions struct {
+	Force         bool
+	KnowledgeOnly bool
 }
 
 type ProjectResponse struct {
@@ -190,14 +203,19 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request) {
 	}
 
 	proj := &db.Project{
-		ID:             req.ID,
-		Name:           req.Name,
-		TriCode:        triCode,
-		Description:    req.Description,
-		BusinessDomain: req.BusinessDomain,
-		ArchitectureMD: req.ArchitectureMD,
-		LocalPath:      localPath,
-		Status:         "active",
+		ID:              req.ID,
+		Name:            req.Name,
+		TriCode:         triCode,
+		Description:     req.Description,
+		BusinessDomain:  req.BusinessDomain,
+		ArchitectureMD:  req.ArchitectureMD,
+		LocalPath:       localPath,
+		Status:          "active",
+		WorkspaceMode:   req.WorkspaceMode,
+		Visibility:      req.Visibility,
+		KnowledgeGitURL: req.KnowledgeGitURL,
+		KnowledgeBranch: req.KnowledgeBranch,
+		CustomPrompt:    req.CustomPrompt,
 	}
 
 	if err := db.CreateProject(proj); err != nil {
@@ -222,10 +240,16 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Prepare virtual workspace directories & symlinks
+	// Prepare workspace directories
 	repos, _ := db.GetProjectRepos(req.ID)
 	wsMgr := project.NewWorkspaceManager(s.config.ProjectsBaseDir)
-	_, _ = wsMgr.PrepareWorkspace(proj, repos)
+	if s.effectiveProjectWorkspaceMode(proj) == "digest" {
+		customDocs, _ := db.GetDB().ListProjectCustomDocs(req.ID)
+		_, _ = wsMgr.PrepareDigestWorkspace(proj, repos, customDocs)
+	} else {
+		_, _ = wsMgr.PrepareWorkspace(proj, repos)
+	}
+	_ = s.SyncAllProjectWorkspacesRegistry()
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
@@ -292,6 +316,15 @@ func (s *Server) updateProject(w http.ResponseWriter, r *http.Request) {
 	if req.LocalPath != "" {
 		existing.LocalPath = req.LocalPath
 	}
+	if req.WorkspaceMode != "" {
+		existing.WorkspaceMode = req.WorkspaceMode
+	}
+	if req.Visibility != "" {
+		existing.Visibility = req.Visibility
+	}
+	existing.KnowledgeGitURL = req.KnowledgeGitURL
+	existing.KnowledgeBranch = req.KnowledgeBranch
+	existing.CustomPrompt = req.CustomPrompt
 
 	if err := db.UpdateProject(existing); err != nil {
 		http.Error(w, "Failed to update project: "+err.Error(), http.StatusInternalServerError)
@@ -316,7 +349,13 @@ func (s *Server) updateProject(w http.ResponseWriter, r *http.Request) {
 
 	repos, _ := db.GetProjectRepos(req.ID)
 	wsMgr := project.NewWorkspaceManager(s.config.ProjectsBaseDir)
-	_, _ = wsMgr.PrepareWorkspace(existing, repos)
+	if s.effectiveProjectWorkspaceMode(existing) == "digest" {
+		customDocs, _ := db.GetDB().ListProjectCustomDocs(req.ID)
+		_, _ = wsMgr.PrepareDigestWorkspace(existing, repos, customDocs)
+	} else {
+		_, _ = wsMgr.PrepareWorkspace(existing, repos)
+	}
+	_ = s.SyncAllProjectWorkspacesRegistry()
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(existing)
@@ -454,7 +493,7 @@ func (s *Server) enqueueProjectBuilds(projectIDs []string) {
 			delete(s.projQueuedSet, nextID)
 			s.projQueueMu.Unlock()
 
-			if err := s.BuildProjectWorkspace(nextID); err != nil {
+			if err := s.BuildProjectWorkspaceWithOptions(nextID, ProjectBuildOptions{}); err != nil {
 				log.Printf("[project-build][%s] queued batch aggregation failed: %v", nextID, err)
 			}
 		}
@@ -470,7 +509,7 @@ func (s *Server) handleBatchCompletedProjects(batchID string, tasks []db.BatchTa
 	}
 	var readyRepoIDs []string
 	for _, t := range tasks {
-		if t.Status == "completed" || t.Status == "success" || t.Status == "skipped" {
+		if t.Status == "completed" || t.Status == "success" {
 			readyRepoIDs = append(readyRepoIDs, t.RepoID)
 		}
 	}
@@ -486,8 +525,83 @@ func (s *Server) handleBatchCompletedProjects(batchID string, tasks []db.BatchTa
 	s.enqueueProjectBuilds(projectIDs)
 }
 
-// BuildProjectWorkspace runs workspace preparation, linker scan and quickstart aggregation.
+func (s *Server) effectiveProjectWorkspaceMode(proj *db.Project) string {
+	if proj != nil && strings.TrimSpace(proj.WorkspaceMode) != "" {
+		return strings.ToLower(strings.TrimSpace(proj.WorkspaceMode))
+	}
+	if database := s.getDB(); database != nil {
+		if v, err := database.GetSetting("project_workspace_mode", ""); err == nil && strings.TrimSpace(v) != "" {
+			return strings.ToLower(strings.TrimSpace(v))
+		}
+	}
+	if s.config != nil && strings.TrimSpace(s.config.ProjectWorkspaceMode) != "" {
+		return strings.ToLower(strings.TrimSpace(s.config.ProjectWorkspaceMode))
+	}
+	return "digest"
+}
+
+// SyncAllProjectWorkspacesRegistry writes ~/.openwiki/wiki-workspaces.json from current DB state.
+func (s *Server) SyncAllProjectWorkspacesRegistry() error {
+	database := s.getDB()
+	if database == nil {
+		return nil
+	}
+	homeDir := ""
+	if s.config != nil {
+		homeDir = s.config.OpenwikiHomeDir
+	}
+	if strings.TrimSpace(homeDir) == "" {
+		if h, err := os.UserHomeDir(); err == nil && h != "" {
+			homeDir = filepath.Join(h, ".openwiki")
+		} else {
+			homeDir = "/tmp/.openwiki"
+		}
+	}
+	projects, err := database.ListProjects()
+	if err != nil {
+		return err
+	}
+	inputs := make([]project.WorkspaceProjectInput, 0, len(projects))
+	for _, p := range projects {
+		repos, _ := database.GetProjectRepos(p.ID)
+		inputs = append(inputs, project.WorkspaceProjectInput{
+			Project: p,
+			Repos:   repos,
+		})
+	}
+	_, err = project.SyncWikiWorkspacesRegistry(homeDir, inputs)
+	return err
+}
+
+// EnqueueDirtyProjects enqueues dirty projects for digest aggregation if project_auto_aggregate is enabled.
+func (s *Server) EnqueueDirtyProjects() {
+	database := s.getDB()
+	if database == nil {
+		return
+	}
+	autoAgg, _ := database.GetSetting("project_auto_aggregate", "true")
+	if strings.EqualFold(strings.TrimSpace(autoAgg), "false") {
+		return
+	}
+	dirtyProjs, err := database.ListDirtyProjects()
+	if err != nil || len(dirtyProjs) == 0 {
+		return
+	}
+	dirtyIDs := make([]string, 0, len(dirtyProjs))
+	for _, p := range dirtyProjs {
+		dirtyIDs = append(dirtyIDs, p.ID)
+	}
+	log.Printf("[project-cron] enqueuing %d dirty projects for digest aggregation: %v", len(dirtyIDs), dirtyIDs)
+	s.enqueueProjectBuilds(dirtyIDs)
+}
+
+// BuildProjectWorkspace runs forced workspace preparation and aggregation.
 func (s *Server) BuildProjectWorkspace(projectID string) error {
+	return s.BuildProjectWorkspaceWithOptions(projectID, ProjectBuildOptions{Force: true})
+}
+
+// BuildProjectWorkspaceWithOptions runs digest/symlink workspace preparation, debounce, and aggregation.
+func (s *Server) BuildProjectWorkspaceWithOptions(projectID string, opts ProjectBuildOptions) error {
 	database := s.getDB()
 	if database == nil {
 		return fmt.Errorf("database unavailable")
@@ -528,9 +642,14 @@ func (s *Server) BuildProjectWorkspace(projectID string) error {
 	if err != nil {
 		return failBuild(err, fmt.Sprintf("获取子仓列表失败: %v", err))
 	}
-	appendStep(fmt.Sprintf("[1/4] 准备虚拟工作区 (共 %d 个子仓)...", len(repos)))
 
 	wsMgr := project.NewWorkspaceManager(s.config.ProjectsBaseDir)
+	effectiveMode := s.effectiveProjectWorkspaceMode(proj)
+	if effectiveMode == "digest" {
+		return s.buildDigestProjectWorkspace(database, proj, repos, wsMgr, buildID, &logBuf, appendStep, failBuild, opts)
+	}
+
+	appendStep(fmt.Sprintf("[1/4] 准备虚拟工作区 (symlink模式, 共 %d 个子仓)...", len(repos)))
 	wsDir, err := wsMgr.PrepareWorkspace(proj, repos)
 	if err != nil {
 		return failBuild(fmt.Errorf("prepare workspace: %w", err), fmt.Sprintf("工作区准备失败: %v", err))
@@ -666,6 +785,120 @@ func (s *Server) BuildProjectWorkspace(projectID string) error {
 	return database.UpdateProject(proj)
 }
 
+func (s *Server) buildDigestProjectWorkspace(
+	database *db.DB,
+	proj *db.Project,
+	repos []db.RepoWithAlias,
+	wsMgr *project.WorkspaceManager,
+	buildID int64,
+	logBuf *strings.Builder,
+	appendStep func(string),
+	failBuild func(error, string) error,
+	opts ProjectBuildOptions,
+) error {
+	customDocs, _ := database.ListProjectCustomDocs(proj.ID)
+	appendStep(fmt.Sprintf("[1/4] 准备二级摘要工作区 (digest模式, 共 %d 个子仓, %d 篇静态文档)...", len(repos), len(customDocs)))
+	digestStats, err := wsMgr.PrepareDigestWorkspace(proj, repos, customDocs)
+	if err != nil {
+		return failBuild(fmt.Errorf("prepare digest workspace: %w", err), fmt.Sprintf("摘要工作区准备失败: %v", err))
+	}
+	wsDir := digestStats.WorkspaceDir
+	wikiDir := filepath.Join(wsDir, "openwiki")
+
+	staticProjectDir := ""
+	if s.config.StaticOutputDir != "" {
+		staticProjectDir = filepath.Join(s.config.StaticOutputDir, "projects", proj.ID)
+	}
+
+	// Knowledge-only fast path (0 LLM tokens)
+	if opts.KnowledgeOnly {
+		appendStep("[2/2] knowledge-only 模式：刷新静态知识库与可视化资产 (0 LLM Token)...")
+		_ = project.EnsureProjectHubUpdateMetadata(wsDir)
+		if staticProjectDir != "" && s.scheduler != nil && s.scheduler.GetBuilder() != nil {
+			_ = os.MkdirAll(staticProjectDir, 0o755)
+			_ = s.scheduler.GetBuilder().DeployVisualizer(wikiDir, staticProjectDir)
+		}
+		_ = database.UpdateProjectDigestHash(proj.ID, digestStats.DigestHash)
+		if buildID > 0 {
+			_ = database.FinishBuildWithTokens(buildID, "completed", logBuf.String(), "", 0, 0, 0, 0, 0)
+		}
+		proj.Status = "active"
+		_ = database.UpdateProject(proj)
+		_ = s.SyncAllProjectWorkspacesRegistry()
+		return nil
+	}
+
+	// Digest hash debounce check
+	staticComplete := staticProjectDir == "" || scheduler.IsStaticDirComplete(staticProjectDir)
+	if !opts.Force && digestStats.DigestHash != "" && digestStats.DigestHash == proj.LastDigestHash && staticComplete && scheduler.IsWikiDirComplete(wikiDir) {
+		appendStep(fmt.Sprintf("[2/2] digest_hash=%s 未变更且静态产物完整，跳过 AI 聚合 (0 Token)", digestStats.DigestHash[:12]))
+		_ = database.UpdateProjectDigestHash(proj.ID, digestStats.DigestHash)
+		if buildID > 0 {
+			_ = database.FinishBuildWithTokens(buildID, "skipped", logBuf.String(), "", 0, 0, 0, 0, 0)
+		}
+		proj.Status = "active"
+		return database.UpdateProject(proj)
+	}
+
+	appendStep(fmt.Sprintf("[2/4] digest 模式跳过 linker.js，已聚合 %d/%d 个就绪成员仓摘要 (%d 文件)", digestStats.ReadyMembers, digestStats.MemberCount, digestStats.CopiedFiles))
+
+	var prompt, completion, total, saved int64
+	var retries int
+	if s.scheduler != nil && s.scheduler.GetBuilder() != nil {
+		builder := s.scheduler.GetBuilder()
+		appendStep(fmt.Sprintf("[3/4] 执行 OpenWiki 二级摘要聚合构建 (buildID=%d, wsDir=%s, wikiDir=%s)...", buildID, wsDir, wikiDir))
+		repoTarget := filepath.Join("projects", proj.ID)
+		buildRes := builder.BuildRepoWithBuildID(buildID, repoTarget, wsDir, wikiDir, func(currentLog string) {
+			if buildID > 0 {
+				_ = database.UpdateBuildLog(buildID, logBuf.String()+"\n"+currentLog, "")
+			}
+		})
+		if buildRes.Log != "" {
+			logBuf.WriteString("\n")
+			logBuf.WriteString(buildRes.Log)
+		}
+		if s.llmProxy != nil {
+			if usage, ok := s.llmProxy.PopBuildUsage(fmt.Sprintf("%d", buildID)); ok {
+				prompt = int64(usage.PromptTokens)
+				completion = int64(usage.CompletionTokens)
+				total = int64(usage.TotalTokens)
+				retries = usage.RateLimitedRetries
+			}
+		}
+		if !buildRes.Success {
+			return failBuild(fmt.Errorf("digest build failed: %s", buildRes.Error), buildRes.Error)
+		}
+	} else {
+		appendStep("[3/4] 未配置 OpenWiki CLI 构建器，仅完成摘要工作区与静态知识生成")
+	}
+
+	// Verify static knowledge integrity & restore if tampered
+	if tampered, vErr := project.VerifyStaticKnowledgeIntegrity(wsDir, digestStats.StaticChecksum, customDocs, proj, repos); vErr != nil {
+		appendStep(fmt.Sprintf("[warn] 静态知识完整性校验失败: %v", vErr))
+	} else if len(tampered) > 0 {
+		appendStep(fmt.Sprintf("[warn] 检测到 %d 个静态知识文件被改动并已自动恢复: %v", len(tampered), tampered))
+	}
+
+	_ = project.EnsureProjectHubUpdateMetadata(wsDir)
+	_ = database.UpdateProjectDigestHash(proj.ID, digestStats.DigestHash)
+
+	if staticProjectDir != "" && s.scheduler != nil && s.scheduler.GetBuilder() != nil {
+		appendStep("[4/4] 部署可视化产物至静态目录...")
+		_ = os.MkdirAll(staticProjectDir, 0o755)
+		_ = s.scheduler.GetBuilder().DeployVisualizer(wikiDir, staticProjectDir)
+	}
+
+	if buildID > 0 {
+		_ = database.FinishBuildWithTokens(buildID, "completed", logBuf.String(), "", prompt, completion, total, saved, retries)
+	}
+	proj.Status = "active"
+	if err := database.UpdateProject(proj); err != nil {
+		return err
+	}
+	_ = s.SyncAllProjectWorkspacesRegistry()
+	return nil
+}
+
 // handleProjectSubroutes routes /api/projects/build and /api/projects/{id}/links/*
 func (s *Server) handleProjectSubroutes(w http.ResponseWriter, r *http.Request) {
 	relPath := strings.TrimPrefix(r.URL.Path, "/api/projects/")
@@ -674,7 +907,7 @@ func (s *Server) handleProjectSubroutes(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	parts := strings.Split(relPath, "/")
+	parts := strings.Split(strings.TrimSuffix(relPath, "/"), "/")
 	// Expected: {id}/links/{action}
 	if len(parts) >= 3 && parts[1] == "links" {
 		projectID := parts[0]
@@ -682,8 +915,158 @@ func (s *Server) handleProjectSubroutes(w http.ResponseWriter, r *http.Request) 
 		s.handleProjectLinksAction(w, r, projectID, action)
 		return
 	}
+	// {id}/custom-docs or {id}/custom-docs/{docId}/review
+	if len(parts) >= 2 && parts[1] == "custom-docs" {
+		projectID := parts[0]
+		if len(parts) == 4 && parts[3] == "review" {
+			s.handleProjectCustomDocReview(w, r, projectID, parts[2])
+			return
+		}
+		s.handleProjectCustomDocs(w, r, projectID)
+		return
+	}
+	// {id}/freshness
+	if len(parts) == 2 && parts[1] == "freshness" {
+		s.handleProjectFreshness(w, r, parts[0])
+		return
+	}
 
 	http.NotFound(w, r)
+}
+
+func (s *Server) authorizeProjectAdmin(w http.ResponseWriter, r *http.Request, projectID string) (*db.Project, bool) {
+	proj, err := db.GetProject(projectID)
+	if err != nil || proj == nil {
+		http.Error(w, "Project not found", http.StatusNotFound)
+		return nil, false
+	}
+	authCtx := GetAuthContext(r)
+	if authCtx.Role == "group_leader" {
+		if !authCtx.IsDomainAuthorized(proj.BusinessDomain) {
+			http.Error(w, fmt.Sprintf("Forbidden: cannot access project in domain '%s'", proj.BusinessDomain), http.StatusForbidden)
+			return nil, false
+		}
+	} else if authCtx.Role != "super_admin" && authCtx.Role != "admin" {
+		http.Error(w, "Forbidden: insufficient permissions", http.StatusForbidden)
+		return nil, false
+	}
+	return proj, true
+}
+
+func (s *Server) handleProjectCustomDocs(w http.ResponseWriter, r *http.Request, projectID string) {
+	proj, ok := s.authorizeProjectAdmin(w, r, projectID)
+	if !ok {
+		return
+	}
+	database := s.getDB()
+	w.Header().Set("Content-Type", "application/json")
+
+	switch r.Method {
+	case http.MethodGet:
+		docs, err := database.ListProjectCustomDocs(projectID)
+		if err != nil {
+			http.Error(w, "Failed to list custom docs: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if docs == nil {
+			docs = []db.ProjectCustomDoc{}
+		}
+		json.NewEncoder(w).Encode(map[string]any{"docs": docs})
+
+	case http.MethodPost:
+		var req db.ProjectCustomDoc
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "Invalid JSON payload: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		req.ProjectID = projectID
+		if req.UpdatedBy == "" {
+			req.UpdatedBy = GetAuthContext(r).User
+		}
+		if err := database.UpsertProjectCustomDoc(&req); err != nil {
+			http.Error(w, "Failed to save custom doc: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		go func(pid string) {
+			_ = s.BuildProjectWorkspaceWithOptions(pid, ProjectBuildOptions{KnowledgeOnly: true})
+		}(proj.ID)
+		json.NewEncoder(w).Encode(&req)
+
+	case http.MethodDelete:
+		idStr := strings.TrimSpace(r.URL.Query().Get("id"))
+		docID, convErr := strconv.ParseInt(idStr, 10, 64)
+		if convErr != nil || docID <= 0 {
+			http.Error(w, "id query parameter (positive integer) is required", http.StatusBadRequest)
+			return
+		}
+		if err := database.DeleteProjectCustomDoc(projectID, docID); err != nil {
+			http.Error(w, "Failed to delete custom doc: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		go func(pid string) {
+			_ = s.BuildProjectWorkspaceWithOptions(pid, ProjectBuildOptions{KnowledgeOnly: true})
+		}(proj.ID)
+		w.Write([]byte(`{"status":"deleted"}`))
+
+	default:
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+func (s *Server) handleProjectCustomDocReview(w http.ResponseWriter, r *http.Request, projectID, docIDStr string) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if _, ok := s.authorizeProjectAdmin(w, r, projectID); !ok {
+		return
+	}
+	docID, err := strconv.ParseInt(docIDStr, 10, 64)
+	if err != nil || docID <= 0 {
+		http.Error(w, "Invalid docId", http.StatusBadRequest)
+		return
+	}
+	if err := s.getDB().MarkProjectDocReviewed(projectID, docID); err != nil {
+		http.Error(w, "Failed to mark reviewed: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Write([]byte(`{"status":"reviewed"}`))
+}
+
+func (s *Server) handleProjectFreshness(w http.ResponseWriter, r *http.Request, projectID string) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if _, ok := s.authorizeProjectAdmin(w, r, projectID); !ok {
+		return
+	}
+	database := s.getDB()
+	docs, err := database.ListProjectCustomDocs(projectID)
+	if err != nil {
+		http.Error(w, "Failed to list custom docs: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	repos, _ := database.GetProjectRepos(projectID)
+	var latestMemberCodeUpdate time.Time
+	for _, repo := range repos {
+		if strings.EqualFold(repo.Role, "ignore") {
+			continue
+		}
+		if t, err := time.Parse(time.RFC3339, repo.UpdatedAt); err == nil && t.After(latestMemberCodeUpdate) {
+			latestMemberCodeUpdate = t
+		} else if t, err := time.Parse("2006-01-02 15:04:05", repo.UpdatedAt); err == nil && t.After(latestMemberCodeUpdate) {
+			latestMemberCodeUpdate = t
+		}
+	}
+	reports := project.EvaluateStaticDocsFreshness(docs, latestMemberCodeUpdate, time.Now().UTC())
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{
+		"project_id":                projectID,
+		"latest_member_code_update": latestMemberCodeUpdate,
+		"docs":                      reports,
+	})
 }
 
 func (s *Server) handleProjectLinksAction(w http.ResponseWriter, r *http.Request, projectID, action string) {

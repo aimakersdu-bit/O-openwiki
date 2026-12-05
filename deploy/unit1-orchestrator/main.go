@@ -108,6 +108,30 @@ func main() {
 	// Create API router
 	server := api.NewServer(cfg, sched, qaPool, qaManager, mcpServer)
 
+	// Wire single-repo incremental update -> mark dependent projects dirty & sync registry
+	if sched.GetPipeline() != nil {
+		sched.GetPipeline().SetOnRepoWikiChanged(func(repoID string) {
+			if err := db.GetDB().MarkProjectsDigestDirtyByRepo(repoID); err != nil {
+				log.Printf("[project-linkage] MarkProjectsDigestDirtyByRepo(%s) failed: %v", repoID, err)
+			}
+			if err := server.SyncAllProjectWorkspacesRegistry(); err != nil {
+				log.Printf("[project-linkage] SyncAllProjectWorkspacesRegistry failed: %v", err)
+			}
+		})
+	}
+
+	// Daily 05:30 dirty-project digest aggregation (after 01:00~05:00 single-repo window)
+	if err := sched.AddCustomCron("30 5 * * *", func() {
+		server.EnqueueDirtyProjects()
+	}); err != nil {
+		log.Printf("Warning: failed to register 05:30 project digest cron: %v", err)
+	}
+
+	// Sync wiki-workspaces.json on startup for immediate federated retrieval
+	if err := server.SyncAllProjectWorkspacesRegistry(); err != nil {
+		log.Printf("Warning: initial SyncAllProjectWorkspacesRegistry failed: %v", err)
+	}
+
 	// Recover interrupted migrations on startup
 	if server.GetMigrator() != nil {
 		if err := server.GetMigrator().ResumeOnRestart(); err != nil {
