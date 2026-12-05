@@ -333,9 +333,13 @@ func (p *BuildPipeline) TryFastSkip(ctx context.Context, repo *db.Repo) FastSkip
 			prevBuildSuccess = (latest.Status == "completed" || latest.Status == "success" || latest.Status == "skipped")
 		}
 	}
-	wikiComplete := p.builder.IsWikiComplete(repo.WikiDir)
+	wikiDir := repo.WikiDir
+	if wikiDir == "" {
+		wikiDir = filepath.Join(repo.LocalPath, "openwiki")
+	}
+	wikiComplete := p.builder.IsWikiComplete(wikiDir)
 	staticComplete := p.builder.IsStaticOutputComplete(repo.ID)
-	enrichmentPending := p.builder.IsWikiEnrichmentPending(repo.WikiDir)
+	enrichmentPending := p.builder.IsWikiEnrichmentPending(wikiDir)
 
 	if CanSkipUnchangedBuild(prevBuildSuccess, wikiComplete, staticComplete, enrichmentPending) {
 		reason := fmt.Sprintf("Pre-slot skip: no git updates (HEAD=%s), prior build (%d) succeeded, outputs complete (0 slots, 0 tokens).", status.LocalHead, latestFinishedID)
