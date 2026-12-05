@@ -31,12 +31,14 @@
 总体架构评审与设计规范：
 👉 **[2026-12-05-memory-downsizing-and-ha-architecture-design.md](../specs/2026-12-05-memory-downsizing-and-ha-architecture-design.md)**
 
-拆分为两份可独立实施的计划文档：
+拆分为四份可独立实施的计划文档：
 
 | 阶段 | 文件名 | 目标规格变化 | 核心内容 |
 | :--- | :--- | :--- | :--- |
 | **Plan 1** | [2026-12-05-plan1-qa-memory-guardrails-and-downsizing.md](2026-12-05-plan1-qa-memory-guardrails-and-downsizing.md) | 24c48g → **8c16g**（单机止血 + 提成功率） | **Part A**：补齐 `qa.Manager` / `qa-daemon.js` V8 堆上限（1024MB）、v0.9.0 上下文收敛、LLMProxy 路由、InFlight 安全 LRU 淘汰（上限 4）、TTL 7200s→1800s 与 `/api/qa/workers` 监控；**Part B**：渐进式框架优先编译（`OPENWIKI_SKELETON_FIRST`）、单页超时与整次软预算优雅跳过、`--init` 框架抢救静态化发布，以及夜间增量自动细化（修复 `status: "interrupted"` 误跳过） |
 | **Plan 2** | [2026-12-05-plan2-ha-control-plane-and-distributed-workers.md](2026-12-05-plan2-ha-control-plane-and-distributed-workers.md) | 淘汰 24c48g → **Portal 2c4g×2 + 控制面主备 2c4g×2 + Worker 4c8g/8c16g×N** | 保留本地高速块存储（不用 NAS），落地 MySQL Lease 控制面主备、可插拔产物中心（S3/MinIO 或 MySQL 零中间件）、分布式 Build/QA Worker 池与粘性 SSE 路由、Portal 双活静态同步 |
+| **Plan 3** | [2026-12-05-plan3-multi-repo-federated-workspace-and-digest-aggregation.md](2026-12-05-plan3-multi-repo-federated-workspace-and-digest-aggregation.md) | 多仓构建/QA **< 250MB RAM**，彻底去单机源码软链 | 基于 v0.9.0 原生 `WikiWorkspace`（[设计规范 v2](../specs/2026-12-05-multi-repo-federated-workspace-design.md)）：MySQL 幂等扩展与 `VARCHAR(191)` 索引安全、FTS5 中文 CJK bigram 分词增强、严格合规 `wiki-workspaces.json` 同步（`EvalSymlinks`/`>=2` wikis/纳入项目中心）、统一 `<wsDir>/openwiki/` 摘要工作区与 `qa-daemon.js` 适配、全链路权限堵漏（Nginx `auth_request` + `/qa/` + MCP 全工具与 Token 管理）及批跑/单仓 Cron 双路径 `digest_hash` 防抖 |
+| **Plan 4** | [2026-12-05-plan4-qoder-custom-wiki-pages-and-v090-daily-incremental.md](2026-12-05-plan4-qoder-custom-wiki-pages-and-v090-daily-incremental.md) | 单仓每日增量耗时下降 **80%~95%** + Qoder 级自定义 Wiki（推荐先于 Plan 3 实施） | 基于 v0.9.0 原生能力（[设计规范 v2](../specs/2026-12-05-qoder-custom-wiki-and-v090-incremental-update-design.md)）：**Engine 基座**（`/openwiki/knowledge/` 引擎只读防覆写且不破坏 `noop` + `OPENWIKI_RUN_SUMMARY` 结构化摘要）；**Part A** 类 Qoder 单仓自定义 Wiki（Git-Pull 安全 `INSTRUCTIONS.md`、仓库锁保护 `ExecuteScopedPage`、防 `--init` 丢静态页与保鲜复核）；**Part B** `cron` + `batch_scheduler` 双入口 Pre-Slot 预检、动态 Diff 分流、对齐 v0.9.0 自动种子化的持久化迁移配额与 Plan 3 联动 |
 
 ---
 
