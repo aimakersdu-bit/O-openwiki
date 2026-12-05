@@ -1,9 +1,14 @@
 import { describe, expect, test } from "vitest";
 import {
   BASETEN_BASE_URL_ENV_KEY,
+  BOB_BASE_URL_ENV_KEY,
+  BEDROCK_DEFAULT_MAX_TOKENS,
   DEFAULT_MODEL_ID,
-  DEFAULT_LLM_TIMEOUT_MS,
+  DEFAULT_OPENAI_COMPATIBLE_ENTRA_SCOPE,
+  DEFAULT_PAGE_CONCURRENCY,
   DEFAULT_PROVIDER_RETRY_ATTEMPTS,
+  MAX_PAGE_CONCURRENCY,
+  PARALLEL_PROVIDER_RETRY_ATTEMPTS,
   DEFAULT_PROVIDER,
   DEFAULT_VERTEX_LOCATION,
   getDefaultModelId,
@@ -11,6 +16,7 @@ import {
   getMissingProviderEnvKey,
   getProviderApiKeyEnvKey,
   getProviderAuthMethod,
+  getProviderCredentialHint,
   getProviderModelOptions,
   getProviderRegionEnvKey,
   FIREWORKS_BASE_URL_ENV_KEY,
@@ -21,22 +27,41 @@ import {
   isValidProviderBaseUrl,
   isValidModelId,
   isValidProvider,
+  MISTRAL_BASE_URL_ENV_KEY,
   NEBIUS_BASE_URL,
   NVIDIA_BASE_URL_ENV_KEY,
   normalizeModelId,
   normalizeProvider,
   providerRequiresApiKey,
+  providerUsesEntraId,
   providerRequiresRegion,
   providerRequiresSecretKey,
   providerUsesAwsSdkCredentials,
+  resolveBedrockMaxTokens,
+  resolveConfiguredMaxOutputTokens,
+  providerUsesStreaming,
   resolveConfiguredProvider,
+  resolveMaxOutputTokens,
+  resolveOpenAiCompatibleReasoningEffortSupported,
+  resolveOpenAiCompatibleStreaming,
+  resolveOpenAiCompatibleUseResponsesApi,
+  resolveOpenAICompatibleAuthMode,
+  resolveOpenAICompatibleEntraScope,
+  resolveOpenRouterMaxTokens,
   resolveOpenRouterProviderOnly,
   resolveProviderBaseUrl,
   resolveProviderLocation,
   resolveProviderRegion,
+  resolvePageConcurrency,
+  resolveTraceThreadId,
   resolveProviderRetryAttempts,
-  resolveProviderTimeoutMs,
+  resolveStreamIdleTimeout,
+  resolveStreamIdleTimeoutForProvider,
 } from "../../src/config/constants.ts";
+import {
+  getReasoningCapability,
+  resolveReasoningConfig,
+} from "../../src/config/reasoning.ts";
 
 describe("isValidModelId", () => {
   test("accepts normal provider/model ids", () => {
@@ -46,6 +71,7 @@ describe("isValidModelId", () => {
     expect(isValidModelId("gpt-5.4-mini")).toBe(true);
     expect(isValidModelId("claude-sonnet-5")).toBe(true);
     expect(isValidModelId("nvidia/nemotron-3-super-120b-a12b")).toBe(true);
+    expect(isValidModelId("mistral-medium-3-5")).toBe(true);
   });
 
   test("accepts comma-bearing gateway/proxy routing ids", () => {
@@ -108,6 +134,7 @@ describe("normalizeProvider / isValidProvider", () => {
     expect(isValidProvider("openai-compatible")).toBe(true);
     expect(isValidProvider("copilot")).toBe(true);
     expect(isValidProvider("nvidia")).toBe(true);
+    expect(isValidProvider("mistral")).toBe(true);
     expect(isValidProvider("gemini")).toBe(true);
     expect(isValidProvider("gemini-enterprise")).toBe(true);
     expect(isValidProvider("nope")).toBe(false);
@@ -147,6 +174,10 @@ describe("resolveConfiguredProvider", () => {
 
   test("falls back to nvidia when only an NVIDIA key is present", () => {
     expect(resolveConfiguredProvider({ NVIDIA_API_KEY: "x" })).toBe("nvidia");
+  });
+
+  test("falls back to mistral when only a Mistral key is present", () => {
+    expect(resolveConfiguredProvider({ MISTRAL_API_KEY: "x" })).toBe("mistral");
   });
 
   test("falls back to bedrock when a complete legacy key pair is present", () => {
@@ -199,6 +230,9 @@ describe("resolveProviderBaseUrl", () => {
     expect(resolveProviderBaseUrl("nvidia", {})).toBe(
       "https://integrate.api.nvidia.com/v1",
     );
+    expect(resolveProviderBaseUrl("mistral", {})).toBe(
+      "https://api.mistral.ai/v1",
+    );
   });
 
   test("prefers a non-empty env override over the default", () => {
@@ -221,6 +255,11 @@ describe("resolveProviderBaseUrl", () => {
       }),
     ).toBe("https://gateway.example/baseten/v1");
     expect(
+      resolveProviderBaseUrl("bob", {
+        [BOB_BASE_URL_ENV_KEY]: "https://gateway.example/bob/v1",
+      }),
+    ).toBe("https://gateway.example/bob/v1");
+    expect(
       resolveProviderBaseUrl("fireworks", {
         [FIREWORKS_BASE_URL_ENV_KEY]: "https://gateway.example/fireworks/v1",
       }),
@@ -230,6 +269,11 @@ describe("resolveProviderBaseUrl", () => {
         [NVIDIA_BASE_URL_ENV_KEY]: "https://gateway.example/nvidia/v1",
       }),
     ).toBe("https://gateway.example/nvidia/v1");
+    expect(
+      resolveProviderBaseUrl("mistral", {
+        [MISTRAL_BASE_URL_ENV_KEY]: "https://gateway.example/mistral/v1",
+      }),
+    ).toBe("https://gateway.example/mistral/v1");
   });
 
   test("ignores a whitespace-only override", () => {
@@ -248,6 +292,9 @@ describe("resolveProviderBaseUrl", () => {
     expect(
       resolveProviderBaseUrl("nvidia", { [NVIDIA_BASE_URL_ENV_KEY]: "   " }),
     ).toBe("https://integrate.api.nvidia.com/v1");
+    expect(
+      resolveProviderBaseUrl("mistral", { [MISTRAL_BASE_URL_ENV_KEY]: "   " }),
+    ).toBe("https://api.mistral.ai/v1");
   });
 
   test("returns undefined for a provider with no default and no override", () => {
@@ -255,7 +302,83 @@ describe("resolveProviderBaseUrl", () => {
   });
 });
 
+describe("resolveTraceThreadId", () => {
+  test("defaults to the run id", () => {
+    expect(resolveTraceThreadId("run-1", {})).toBe("run-1");
+  });
+
+  test("prefers a trimmed OPENWIKI_TRACE_THREAD_ID", () => {
+    expect(
+      resolveTraceThreadId("run-1", {
+        OPENWIKI_TRACE_THREAD_ID: " ingest-a1 ",
+      }),
+    ).toBe("ingest-a1");
+  });
+
+  test("ignores a blank override", () => {
+    expect(
+      resolveTraceThreadId("run-1", { OPENWIKI_TRACE_THREAD_ID: "   " }),
+    ).toBe("run-1");
+  });
+});
+
+describe("resolvePageConcurrency", () => {
+  test("defaults to one sequential worker", () => {
+    expect(resolvePageConcurrency({})).toBe(DEFAULT_PAGE_CONCURRENCY);
+    expect(DEFAULT_PAGE_CONCURRENCY).toBe(1);
+  });
+
+  test("accepts integers up to the cap and trims whitespace", () => {
+    expect(resolvePageConcurrency({ OPENWIKI_PAGE_CONCURRENCY: "1" })).toBe(1);
+    expect(resolvePageConcurrency({ OPENWIKI_PAGE_CONCURRENCY: " 4 " })).toBe(
+      4,
+    );
+    expect(
+      resolvePageConcurrency({
+        OPENWIKI_PAGE_CONCURRENCY: String(MAX_PAGE_CONCURRENCY),
+      }),
+    ).toBe(MAX_PAGE_CONCURRENCY);
+  });
+
+  test("rejects values outside 1 to the cap", () => {
+    for (const value of [
+      "",
+      "   ",
+      "0",
+      "-1",
+      "1.5",
+      "abc",
+      "1e1",
+      String(MAX_PAGE_CONCURRENCY + 1),
+    ]) {
+      expect(() =>
+        resolvePageConcurrency({ OPENWIKI_PAGE_CONCURRENCY: value }),
+      ).toThrow(
+        `Invalid OPENWIKI_PAGE_CONCURRENCY. Expected an integer from 1 to ${MAX_PAGE_CONCURRENCY}.`,
+      );
+    }
+  });
+});
+
 describe("resolveProviderRetryAttempts", () => {
+  test("raises the default for concurrent page workers unless overridden", () => {
+    expect(resolveProviderRetryAttempts({}, { pageConcurrency: 1 })).toBe(
+      DEFAULT_PROVIDER_RETRY_ATTEMPTS,
+    );
+    expect(resolveProviderRetryAttempts({}, { pageConcurrency: 2 })).toBe(
+      PARALLEL_PROVIDER_RETRY_ATTEMPTS,
+    );
+    expect(PARALLEL_PROVIDER_RETRY_ATTEMPTS).toBeGreaterThan(
+      DEFAULT_PROVIDER_RETRY_ATTEMPTS,
+    );
+    expect(
+      resolveProviderRetryAttempts(
+        { OPENWIKI_PROVIDER_RETRY_ATTEMPTS: "2" },
+        { pageConcurrency: 4 },
+      ),
+    ).toBe(2);
+  });
+
   test("uses the OpenWiki default when no override is set", () => {
     expect(resolveProviderRetryAttempts({})).toBe(
       DEFAULT_PROVIDER_RETRY_ATTEMPTS,
@@ -286,33 +409,223 @@ describe("resolveProviderRetryAttempts", () => {
   });
 });
 
-describe("resolveProviderTimeoutMs", () => {
-  test("uses 10 minutes (600_000ms) default when no override is set", () => {
-    expect(DEFAULT_LLM_TIMEOUT_MS).toBe(600_000);
-    expect(resolveProviderTimeoutMs({})).toBe(600_000);
+describe("resolveMaxOutputTokens", () => {
+  test("uses no explicit limit when no override is set", () => {
+    expect(resolveMaxOutputTokens({})).toBeUndefined();
   });
 
-  test("resolves OPENWIKI_LLM_TIMEOUT_SEC and prefers OPENWIKI_LLM_TIMEOUT_MS", () => {
-    expect(resolveProviderTimeoutMs({ OPENWIKI_LLM_TIMEOUT_SEC: "600" })).toBe(
-      600_000,
-    );
+  test("accepts positive integer output token limits", () => {
     expect(
-      resolveProviderTimeoutMs({
-        OPENWIKI_LLM_TIMEOUT_SEC: "900",
-        OPENWIKI_LLM_TIMEOUT_MS: "45000",
+      resolveMaxOutputTokens({
+        OPENWIKI_MAX_OUTPUT_TOKENS: "1",
       }),
-    ).toBe(45_000);
+    ).toBe(1);
+    expect(
+      resolveMaxOutputTokens({
+        OPENWIKI_MAX_OUTPUT_TOKENS: " 8192 ",
+      }),
+    ).toBe(8192);
   });
 
-  test("rejects invalid timeout values", () => {
-    for (const value of ["", "   ", "0", "-10", "1.5", "abc"]) {
+  test("rejects invalid output token limits", () => {
+    for (const value of [
+      "",
+      "   ",
+      "0",
+      "-1",
+      "1.5",
+      "abc",
+      "1e2",
+      "9007199254740992",
+    ]) {
       expect(() =>
-        resolveProviderTimeoutMs({ OPENWIKI_LLM_TIMEOUT_SEC: value }),
-      ).toThrow(/OPENWIKI_LLM_TIMEOUT_SEC/u);
-      expect(() =>
-        resolveProviderTimeoutMs({ OPENWIKI_LLM_TIMEOUT_MS: value }),
-      ).toThrow(/OPENWIKI_LLM_TIMEOUT_MS/u);
+        resolveMaxOutputTokens({
+          OPENWIKI_MAX_OUTPUT_TOKENS: value,
+        }),
+      ).toThrow(/OPENWIKI_MAX_OUTPUT_TOKENS/u);
     }
+  });
+});
+
+describe("resolveStreamIdleTimeout", () => {
+  test("uses the provider default when no override is set", () => {
+    expect(resolveStreamIdleTimeout({})).toBeUndefined();
+  });
+
+  test("accepts zero to disable the watchdog and positive millisecond values", () => {
+    expect(
+      resolveStreamIdleTimeout({
+        OPENWIKI_STREAM_IDLE_TIMEOUT: " 0 ",
+      }),
+    ).toBe(0);
+    expect(
+      resolveStreamIdleTimeout({
+        OPENWIKI_STREAM_IDLE_TIMEOUT: "300000",
+      }),
+    ).toBe(300000);
+    expect(
+      resolveStreamIdleTimeout({
+        OPENWIKI_STREAM_IDLE_TIMEOUT: "2147483647",
+      }),
+    ).toBe(2147483647);
+  });
+
+  test("rejects invalid stream idle timeouts", () => {
+    for (const value of [
+      "",
+      "   ",
+      "-1",
+      "1.5",
+      "abc",
+      "1e2",
+      "2147483648",
+      "9007199254740992",
+    ]) {
+      expect(() =>
+        resolveStreamIdleTimeout({
+          OPENWIKI_STREAM_IDLE_TIMEOUT: value,
+        }),
+      ).toThrow(/OPENWIKI_STREAM_IDLE_TIMEOUT/u);
+    }
+  });
+});
+
+describe("resolveStreamIdleTimeoutForProvider", () => {
+  test("ignores a stale Bedrock timeout for other providers", () => {
+    expect(
+      resolveStreamIdleTimeoutForProvider("openai", {
+        OPENWIKI_STREAM_IDLE_TIMEOUT: "invalid",
+      }),
+    ).toBeUndefined();
+  });
+
+  test("validates the timeout when Bedrock is active", () => {
+    expect(
+      resolveStreamIdleTimeoutForProvider("bedrock", {
+        OPENWIKI_STREAM_IDLE_TIMEOUT: "300000",
+      }),
+    ).toBe(300000);
+    expect(() =>
+      resolveStreamIdleTimeoutForProvider("bedrock", {
+        OPENWIKI_STREAM_IDLE_TIMEOUT: "invalid",
+      }),
+    ).toThrow(/OPENWIKI_STREAM_IDLE_TIMEOUT/u);
+  });
+});
+
+describe("reasoning capabilities", () => {
+  const GEMINI_REASONING_MODEL = "gemini-3.6-flash";
+  const GEMINI_REASONING_VALUES = ["low", "medium", "high"] as const;
+
+  test("returns the configured capability for the initial OpenAI, Gemini, and NVIDIA models", () => {
+    expect(getReasoningCapability("openai", "gpt-5.6-luna")).toEqual({
+      transport: "responses-reasoning",
+      values: ["none", "low", "medium", "high", "xhigh", "max"],
+    });
+    expect(getReasoningCapability("gemini", GEMINI_REASONING_MODEL)).toEqual({
+      transport: "gemini-thinking-level",
+      values: GEMINI_REASONING_VALUES,
+    });
+    expect(
+      getReasoningCapability("nvidia", "nvidia/nemotron-3-super-120b-a12b"),
+    ).toEqual({
+      transport: "chat-completions-reasoning-effort",
+      values: ["none", "low", "high"],
+    });
+  });
+
+  test("leaves reasoning unset when the environment variable is absent", () => {
+    expect(
+      resolveReasoningConfig("openai", "gpt-5.6-luna", {}),
+    ).toBeUndefined();
+  });
+
+  test("keeps OpenAI-compatible reasoning unsupported unless explicitly opted in", () => {
+    expect(
+      getReasoningCapability("openai-compatible", "Qwen/Qwen3.7-235B", {}),
+    ).toBeUndefined();
+    expect(() =>
+      resolveReasoningConfig("openai-compatible", "Qwen/Qwen3.7-235B", {
+        OPENWIKI_REASONING_EFFORT: "high",
+      }),
+    ).toThrow(/not supported/u);
+  });
+
+  test("resolves supported values for OpenAI, Gemini, and NVIDIA NIM", () => {
+    expect(
+      resolveReasoningConfig("openai-chatgpt", "gpt-5.6-luna", {
+        OPENWIKI_REASONING_EFFORT: " max ",
+      }),
+    ).toEqual({ effort: "max", transport: "responses-reasoning" });
+    expect(
+      resolveReasoningConfig("gemini", GEMINI_REASONING_MODEL, {
+        OPENWIKI_REASONING_EFFORT: "medium",
+      }),
+    ).toEqual({
+      effort: "medium",
+      transport: "gemini-thinking-level",
+    });
+    expect(
+      resolveReasoningConfig("nvidia", "nvidia/nemotron-3-super-120b-a12b", {
+        OPENWIKI_REASONING_EFFORT: "high",
+      }),
+    ).toEqual({
+      effort: "high",
+      transport: "chat-completions-reasoning-effort",
+    });
+  });
+
+  test("resolves OpenAI-compatible reasoning to chat completions when opted in", () => {
+    expect(
+      getReasoningCapability("openai-compatible", "Qwen/Qwen3.7-235B", {
+        OPENWIKI_OPENAI_COMPATIBLE_REASONING_EFFORT_SUPPORTED: "true",
+      }),
+    ).toEqual({
+      transport: "chat-completions-reasoning-effort",
+      values: ["none", "low", "medium", "high", "xhigh", "max"],
+    });
+    expect(
+      resolveReasoningConfig("openai-compatible", "Qwen/Qwen3.7-235B", {
+        OPENWIKI_OPENAI_COMPATIBLE_REASONING_EFFORT_SUPPORTED: "true",
+        OPENWIKI_REASONING_EFFORT: " high ",
+      }),
+    ).toEqual({
+      effort: "high",
+      transport: "chat-completions-reasoning-effort",
+    });
+  });
+
+  test("resolves OpenAI-compatible reasoning to Responses when both opt-ins are set", () => {
+    expect(
+      resolveReasoningConfig("openai-compatible", "Qwen/Qwen3.7-235B", {
+        OPENWIKI_OPENAI_COMPATIBLE_REASONING_EFFORT_SUPPORTED: "true",
+        OPENWIKI_OPENAI_COMPATIBLE_USE_RESPONSES_API: "true",
+        OPENWIKI_REASONING_EFFORT: "max",
+      }),
+    ).toEqual({ effort: "max", transport: "responses-reasoning" });
+  });
+
+  test("rejects invalid or unsupported reasoning effort settings before a request", () => {
+    expect(() =>
+      resolveReasoningConfig("openai", "gpt-5.6-luna", {
+        OPENWIKI_REASONING_EFFORT: "fast",
+      }),
+    ).toThrow(/Invalid OPENWIKI_REASONING_EFFORT/u);
+    expect(() =>
+      resolveReasoningConfig("nvidia", "nvidia/nemotron-3-super-120b-a12b", {
+        OPENWIKI_REASONING_EFFORT: "max",
+      }),
+    ).toThrow(/Supported values: none, low, high/u);
+    expect(() =>
+      resolveReasoningConfig("gemini", GEMINI_REASONING_MODEL, {
+        OPENWIKI_REASONING_EFFORT: "max",
+      }),
+    ).toThrow(/Supported values: low, medium, high/u);
+    expect(() =>
+      resolveReasoningConfig("nvidia", "openai/gpt-oss-120b", {
+        OPENWIKI_REASONING_EFFORT: "high",
+      }),
+    ).toThrow(/not supported/u);
   });
 });
 
@@ -340,6 +653,233 @@ describe("resolveOpenRouterProviderOnly", () => {
         OPENWIKI_OPENROUTER_PROVIDER_ONLY: "Novita, Fireworks,, Together",
       }),
     ).toEqual(["Novita", "Fireworks", "Together"]);
+  });
+});
+
+describe("resolveOpenAiCompatibleUseResponsesApi", () => {
+  test("defaults to chat completions compatibility", () => {
+    expect(resolveOpenAiCompatibleUseResponsesApi({})).toBe(false);
+  });
+
+  test("only enables responses API for an explicit true opt-in", () => {
+    expect(
+      resolveOpenAiCompatibleUseResponsesApi({
+        OPENWIKI_OPENAI_COMPATIBLE_USE_RESPONSES_API: "true",
+      }),
+    ).toBe(true);
+    expect(
+      resolveOpenAiCompatibleUseResponsesApi({
+        OPENWIKI_OPENAI_COMPATIBLE_USE_RESPONSES_API: " TRUE ",
+      }),
+    ).toBe(true);
+    expect(
+      resolveOpenAiCompatibleUseResponsesApi({
+        OPENWIKI_OPENAI_COMPATIBLE_USE_RESPONSES_API: "false",
+      }),
+    ).toBe(false);
+  });
+});
+
+describe("resolveOpenAiCompatibleReasoningEffortSupported", () => {
+  test("requires an explicit true opt-in", () => {
+    expect(resolveOpenAiCompatibleReasoningEffortSupported({})).toBe(false);
+    expect(
+      resolveOpenAiCompatibleReasoningEffortSupported({
+        OPENWIKI_OPENAI_COMPATIBLE_REASONING_EFFORT_SUPPORTED: "true",
+      }),
+    ).toBe(true);
+    expect(
+      resolveOpenAiCompatibleReasoningEffortSupported({
+        OPENWIKI_OPENAI_COMPATIBLE_REASONING_EFFORT_SUPPORTED: " TRUE ",
+      }),
+    ).toBe(true);
+    expect(
+      resolveOpenAiCompatibleReasoningEffortSupported({
+        OPENWIKI_OPENAI_COMPATIBLE_REASONING_EFFORT_SUPPORTED: "false",
+      }),
+    ).toBe(false);
+    expect(
+      resolveOpenAiCompatibleReasoningEffortSupported({
+        OPENWIKI_OPENAI_COMPATIBLE_REASONING_EFFORT_SUPPORTED: "yes",
+      }),
+    ).toBe(false);
+  });
+});
+
+describe("resolveOpenAiCompatibleStreaming", () => {
+  test("leaves the transport at the client default", () => {
+    expect(resolveOpenAiCompatibleStreaming({})).toBe(false);
+  });
+
+  test("only forces streaming for an explicit true opt-in", () => {
+    expect(
+      resolveOpenAiCompatibleStreaming({
+        OPENWIKI_OPENAI_COMPATIBLE_STREAMING: "true",
+      }),
+    ).toBe(true);
+    expect(
+      resolveOpenAiCompatibleStreaming({
+        OPENWIKI_OPENAI_COMPATIBLE_STREAMING: " TRUE ",
+      }),
+    ).toBe(true);
+    expect(
+      resolveOpenAiCompatibleStreaming({
+        OPENWIKI_OPENAI_COMPATIBLE_STREAMING: "false",
+      }),
+    ).toBe(false);
+  });
+});
+
+describe("providerUsesStreaming", () => {
+  test("stays off for openai-compatible without the opt-in", () => {
+    delete process.env.OPENWIKI_OPENAI_COMPATIBLE_STREAMING;
+
+    expect(providerUsesStreaming("openai-compatible")).toBe(false);
+  });
+
+  test("forces streaming for openai-compatible when opted in", () => {
+    process.env.OPENWIKI_OPENAI_COMPATIBLE_STREAMING = "true";
+
+    try {
+      expect(providerUsesStreaming("openai-compatible")).toBe(true);
+    } finally {
+      delete process.env.OPENWIKI_OPENAI_COMPATIBLE_STREAMING;
+    }
+  });
+
+  test("always forces streaming for copilot regardless of the opt-in", () => {
+    delete process.env.OPENWIKI_OPENAI_COMPATIBLE_STREAMING;
+
+    expect(providerUsesStreaming("copilot")).toBe(true);
+  });
+
+  test("always forces streaming for bob", () => {
+    delete process.env.OPENWIKI_OPENAI_COMPATIBLE_STREAMING;
+
+    expect(providerUsesStreaming("bob")).toBe(true);
+  });
+
+  test("never applies to the other providers sharing the ChatOpenAI branch", () => {
+    process.env.OPENWIKI_OPENAI_COMPATIBLE_STREAMING = "true";
+
+    try {
+      for (const provider of [
+        "openai",
+        "baseten",
+        "fireworks",
+        "mistral",
+        "nebius",
+        "nvidia",
+      ] as const) {
+        expect(providerUsesStreaming(provider)).toBe(false);
+      }
+    } finally {
+      delete process.env.OPENWIKI_OPENAI_COMPATIBLE_STREAMING;
+    }
+  });
+});
+
+describe("resolveOpenRouterMaxTokens", () => {
+  test("returns undefined when no cap is configured", () => {
+    expect(resolveOpenRouterMaxTokens({})).toBeUndefined();
+  });
+
+  test("parses a positive integer cap", () => {
+    expect(
+      resolveOpenRouterMaxTokens({ OPENWIKI_OPENROUTER_MAX_TOKENS: "4096" }),
+    ).toBe(4096);
+    expect(
+      resolveOpenRouterMaxTokens({ OPENWIKI_OPENROUTER_MAX_TOKENS: " 512 " }),
+    ).toBe(512);
+  });
+
+  test("rejects zero, negative, fractional, and non-numeric values", () => {
+    for (const value of ["0", "-1", "1.5", "abc", "", "  ", "1e3", "0x10"]) {
+      expect(() =>
+        resolveOpenRouterMaxTokens({ OPENWIKI_OPENROUTER_MAX_TOKENS: value }),
+      ).toThrow(/OPENWIKI_OPENROUTER_MAX_TOKENS/u);
+    }
+  });
+});
+
+describe("resolveBedrockMaxTokens", () => {
+  test("returns the default ceiling (16000) when env var is unset", () => {
+    expect(resolveBedrockMaxTokens({})).toBe(BEDROCK_DEFAULT_MAX_TOKENS);
+    expect(resolveBedrockMaxTokens({})).toBe(16000);
+  });
+
+  test("parses a valid positive integer override", () => {
+    expect(
+      resolveBedrockMaxTokens({ OPENWIKI_BEDROCK_MAX_TOKENS: "8192" }),
+    ).toBe(8192);
+    expect(
+      resolveBedrockMaxTokens({ OPENWIKI_BEDROCK_MAX_TOKENS: " 4096 " }),
+    ).toBe(4096);
+  });
+
+  test("rejects zero, negative, fractional, and non-numeric values", () => {
+    for (const value of ["0", "-1", "1.5", "abc", "", "  ", "1e3", "0x10"]) {
+      expect(() =>
+        resolveBedrockMaxTokens({ OPENWIKI_BEDROCK_MAX_TOKENS: value }),
+      ).toThrow(/OPENWIKI_BEDROCK_MAX_TOKENS/u);
+    }
+  });
+});
+
+describe("resolveConfiguredMaxOutputTokens", () => {
+  test("returns undefined when no provider-neutral limit is configured", () => {
+    expect(resolveConfiguredMaxOutputTokens("anthropic", {})).toBeUndefined();
+  });
+
+  test("parses one provider-neutral limit for any selected provider", () => {
+    const env = { OPENWIKI_MAX_OUTPUT_TOKENS: " 16384 " };
+
+    expect(resolveConfiguredMaxOutputTokens("anthropic", env)).toBe(16_384);
+    expect(resolveConfiguredMaxOutputTokens("gemini", env)).toBe(16_384);
+    expect(resolveConfiguredMaxOutputTokens("openai", env)).toBe(16_384);
+    expect(resolveConfiguredMaxOutputTokens("bedrock", env)).toBe(16_384);
+  });
+
+  test("uses the Bedrock default when no provider-neutral limit is configured", () => {
+    expect(resolveConfiguredMaxOutputTokens("bedrock", {})).toBe(
+      BEDROCK_DEFAULT_MAX_TOKENS,
+    );
+  });
+
+  test("uses the Bedrock-specific override when no provider-neutral limit is configured", () => {
+    expect(
+      resolveConfiguredMaxOutputTokens("bedrock", {
+        OPENWIKI_BEDROCK_MAX_TOKENS: "8192",
+      }),
+    ).toBe(8192);
+  });
+
+  test("prefers the provider-neutral limit over the Bedrock-specific override", () => {
+    expect(
+      resolveConfiguredMaxOutputTokens("bedrock", {
+        OPENWIKI_MAX_OUTPUT_TOKENS: "12288",
+        OPENWIKI_BEDROCK_MAX_TOKENS: "8192",
+      }),
+    ).toBe(12_288);
+  });
+
+  test("preserves the OpenRouter-specific override precedence", () => {
+    expect(
+      resolveConfiguredMaxOutputTokens("openrouter", {
+        OPENWIKI_MAX_OUTPUT_TOKENS: "16384",
+        OPENWIKI_OPENROUTER_MAX_TOKENS: "8192",
+      }),
+    ).toBe(8192);
+  });
+
+  test("rejects invalid provider-neutral limits", () => {
+    for (const value of ["0", "-1", "1.5", "abc", "", "1e3"]) {
+      expect(() =>
+        resolveConfiguredMaxOutputTokens("openai", {
+          OPENWIKI_MAX_OUTPUT_TOKENS: value,
+        }),
+      ).toThrow(/OPENWIKI_MAX_OUTPUT_TOKENS/u);
+    }
   });
 });
 
@@ -464,9 +1004,89 @@ describe("providerRequiresApiKey / getProviderApiKeyEnvKey", () => {
     expect(providerRequiresApiKey("openrouter")).toBe(true);
     expect(getProviderApiKeyEnvKey("anthropic")).toBe("ANTHROPIC_API_KEY");
   });
+
+  test("Entra removes only the OpenAI-compatible static-key requirement", () => {
+    const entraEnv = { OPENAI_COMPATIBLE_AUTH: "entra-id" };
+    expect(providerRequiresApiKey("openai-compatible", {})).toBe(true);
+    expect(providerRequiresApiKey("openai-compatible", entraEnv)).toBe(false);
+    expect(providerRequiresApiKey("anthropic", entraEnv)).toBe(true);
+    expect(providerUsesEntraId("openai-compatible", entraEnv)).toBe(true);
+    expect(providerUsesEntraId("anthropic", entraEnv)).toBe(false);
+  });
+});
+
+describe("OpenAI-compatible authentication configuration", () => {
+  test("defaults missing or blank auth mode to the existing API-key mode", () => {
+    expect(resolveOpenAICompatibleAuthMode({})).toBe("api-key");
+    expect(
+      resolveOpenAICompatibleAuthMode({ OPENAI_COMPATIBLE_AUTH: "  " }),
+    ).toBe("api-key");
+    expect(
+      resolveOpenAICompatibleAuthMode({ OPENAI_COMPATIBLE_AUTH: " API-KEY " }),
+    ).toBe("api-key");
+  });
+
+  test("accepts Entra mode case-insensitively", () => {
+    expect(
+      resolveOpenAICompatibleAuthMode({ OPENAI_COMPATIBLE_AUTH: " EnTrA-Id " }),
+    ).toBe("entra-id");
+  });
+
+  test("rejects an invalid mode even if a static key is present", () => {
+    const env = {
+      OPENAI_COMPATIBLE_AUTH: "entra",
+      OPENAI_COMPATIBLE_API_KEY: "existing-key",
+    };
+    expect(() => resolveOpenAICompatibleAuthMode(env)).toThrow(
+      "OPENAI_COMPATIBLE_AUTH must be one of: api-key, entra-id.",
+    );
+    expect(() => providerRequiresApiKey("openai-compatible", env)).toThrow();
+    expect(() => getMissingProviderEnvKey("openai-compatible", env)).toThrow();
+  });
+
+  test("trims a custom scope and defaults a missing or blank scope", () => {
+    expect(resolveOpenAICompatibleEntraScope({})).toBe(
+      DEFAULT_OPENAI_COMPATIBLE_ENTRA_SCOPE,
+    );
+    expect(
+      resolveOpenAICompatibleEntraScope({
+        OPENAI_COMPATIBLE_ENTRA_SCOPE: "  ",
+      }),
+    ).toBe(DEFAULT_OPENAI_COMPATIBLE_ENTRA_SCOPE);
+    expect(
+      resolveOpenAICompatibleEntraScope({
+        OPENAI_COMPATIBLE_ENTRA_SCOPE: " api://gateway/.default ",
+      }),
+    ).toBe("api://gateway/.default");
+  });
+
+  test("explains how to configure Entra credentials and gateway scope", () => {
+    expect(getProviderCredentialHint("openai-compatible")).toContain(
+      "OPENAI_COMPATIBLE_AUTH=entra-id",
+    );
+    expect(getProviderCredentialHint("openai-compatible")).toContain(
+      "OPENAI_COMPATIBLE_ENTRA_SCOPE",
+    );
+  });
 });
 
 describe("getMissingProviderEnvKey", () => {
+  test("requires a key by default, but not in Entra mode", () => {
+    expect(getMissingProviderEnvKey("openai-compatible", {})).toBe(
+      "OPENAI_COMPATIBLE_API_KEY",
+    );
+    expect(
+      getMissingProviderEnvKey("openai-compatible", {
+        OPENAI_COMPATIBLE_AUTH: "entra-id",
+      }),
+    ).toBeNull();
+    expect(
+      getMissingProviderEnvKey("anthropic", {
+        OPENAI_COMPATIBLE_AUTH: "entra-id",
+      }),
+    ).toBe("ANTHROPIC_API_KEY");
+  });
+
   test("reports the missing API key for key-based providers", () => {
     expect(getMissingProviderEnvKey("anthropic", {})).toBe("ANTHROPIC_API_KEY");
     expect(
@@ -643,6 +1263,7 @@ describe("getDefaultModelId", () => {
     expect(getDefaultModelId("nvidia")).toBe(
       "nvidia/nemotron-3-super-120b-a12b",
     );
+    expect(getDefaultModelId("mistral")).toBe("mistral-small-2603");
     expect(getDefaultModelId("gemini")).toBe("gemini-3.6-flash");
     expect(getDefaultModelId("gemini-enterprise")).toBe("gemini-3.6-flash");
     expect(getDefaultModelId(DEFAULT_PROVIDER)).toBe(DEFAULT_MODEL_ID);
@@ -704,6 +1325,15 @@ describe("isModelIdForOtherProvider", () => {
     expect(isModelIdForOtherProvider("claude-opus-4-8", "anthropic")).toBe(
       false,
     );
+  });
+
+  test("does not flag Claude Opus 5 on the providers that serve Claude", () => {
+    // Opus 5 was listed only under copilot, so both providers that serve Claude
+    // directly warned that it "belongs to GitHub Copilot" on every run.
+    expect(isModelIdForOtherProvider("claude-opus-5", "anthropic")).toBe(false);
+    expect(
+      isModelIdForOtherProvider("claude-opus-5", "gemini-enterprise"),
+    ).toBe(false);
   });
 
   test("does not flag shared OpenAI models across openai / openai-chatgpt", () => {

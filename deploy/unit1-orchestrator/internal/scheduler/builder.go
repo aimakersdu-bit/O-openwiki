@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -223,13 +224,12 @@ func (b *Builder) createOpenWikiCmdWithHome(buildID int64, taskHomeDir, repoPath
 	}
 	for _, shim := range shimCandidates {
 		if _, err := os.Stat(shim); err == nil {
-			nodeOpts := fmt.Sprintf("NODE_OPTIONS=--import=%s --experimental-loader=%s", shim, shim)
-			if existingOpts := os.Getenv("NODE_OPTIONS"); existingOpts != "" {
-				nodeOpts = fmt.Sprintf("NODE_OPTIONS=%s --import=%s --experimental-loader=%s", existingOpts, shim, shim)
-			}
-			env = append(env, nodeOpts)
+			env = appendNodeOptions(env, fmt.Sprintf("--import=%s", shim), fmt.Sprintf("--experimental-loader=%s", shim))
 			break
 		}
+	}
+	if maxOldSpaceMB := resolveNodeMaxOldSpaceMB(); maxOldSpaceMB > 0 {
+		env = appendNodeOptions(env, fmt.Sprintf("--max-old-space-size=%d", maxOldSpaceMB))
 	}
 
 	// LLM Proxy & Timeout Environment Injection
@@ -280,6 +280,11 @@ func (b *Builder) createOpenWikiCmdWithHome(buildID int64, taskHomeDir, repoPath
 	env = setEnvIfUnset(env, "OPENWIKI_TELEMETRY_DISABLED", "1")
 	// Enable verbose CLI diagnostic logs for evidence in private / air-gapped environments
 	env = setEnvIfUnset(env, "OPENWIKI_DEBUG", "1")
+	// Stability guardrails for large repositories (overridable via environment).
+	env = setEnvIfUnset(env, "OPENWIKI_SUMMARY_TRIGGER_TOKENS", "75000")
+	env = setEnvIfUnset(env, "OPENWIKI_SUMMARY_KEEP_TOKENS", "15000")
+	env = setEnvIfUnset(env, "OPENWIKI_RECURSION_LIMIT", "400")
+	env = setEnvIfUnset(env, "OPENWIKI_SCAN_EXCLUDE_DIRS", defaultOrchestratorScanExcludeDirs)
 
 	cmd.Env = env
 
@@ -299,12 +304,63 @@ func upsertEnv(env []string, key, value string) []string {
 
 func setEnvIfUnset(env []string, key, value string) []string {
 	prefix := key + "="
-	for _, entry := range env {
+	for i, entry := range env {
 		if strings.HasPrefix(entry, prefix) {
+			if strings.TrimSpace(strings.TrimPrefix(entry, prefix)) == "" {
+				env[i] = prefix + value
+			}
 			return env
 		}
 	}
 	return append(env, prefix+value)
+}
+
+const (
+	defaultNodeMaxOldSpaceMB           = 2048
+	defaultOrchestratorScanExcludeDirs = ".git,node_modules,.pnpm-store,.hg,.svn,dist,build,target,deploy,.next,.nuxt,.venv,venv,__pycache__"
+)
+
+func resolveNodeMaxOldSpaceMB() int {
+	raw := strings.TrimSpace(os.Getenv("OPENWIKI_NODE_MAX_OLD_SPACE_MB"))
+	if raw == "" {
+		return defaultNodeMaxOldSpaceMB
+	}
+	mb, err := strconv.Atoi(raw)
+	if err != nil || mb < 0 {
+		return defaultNodeMaxOldSpaceMB
+	}
+	return mb
+}
+
+func appendNodeOptions(env []string, flags ...string) []string {
+	existing := ""
+	for _, entry := range env {
+		if strings.HasPrefix(entry, "NODE_OPTIONS=") {
+			existing = strings.TrimSpace(strings.TrimPrefix(entry, "NODE_OPTIONS="))
+			break
+		}
+	}
+
+	parts := make([]string, 0, len(flags)+2)
+	if existing != "" {
+		parts = append(parts, existing)
+	}
+	for _, flag := range flags {
+		flag = strings.TrimSpace(flag)
+		if flag == "" {
+			continue
+		}
+		if strings.HasPrefix(flag, "--max-old-space-size=") && strings.Contains(existing, "--max-old-space-size=") {
+			continue
+		}
+		if !strings.Contains(existing, flag) {
+			parts = append(parts, flag)
+		}
+	}
+	if len(parts) == 0 {
+		return env
+	}
+	return upsertEnv(env, "NODE_OPTIONS", strings.Join(parts, " "))
 }
 
 // resolveSiblingTmpDir locates or computes the .tmp directory sibling to the current .openwiki directory.

@@ -89,20 +89,39 @@ function prepareSql(db: any, checkpointId: boolean) {
   return db.prepare(sql);
 }
 
+export type SqliteSaverOptions = {
+  rollingPrune?: boolean;
+  keepCheckpointsPerNamespace?: number;
+};
+
 export class SqliteSaver extends BaseCheckpointSaver {
   db: any;
   isSetup: boolean;
   withoutCheckpoint: any;
   withCheckpoint: any;
+  private readonly rollingPrune: boolean;
+  private readonly keepCheckpointsPerNamespace: number;
 
-  constructor(db: any, serde?: any) {
+  constructor(db: any, serde?: any, options?: SqliteSaverOptions) {
     super(serde);
     this.db = db;
     this.isSetup = false;
+    this.rollingPrune = options?.rollingPrune === true;
+    this.keepCheckpointsPerNamespace = Math.max(
+      1,
+      options?.keepCheckpointsPerNamespace ?? 2,
+    );
   }
 
-  static fromConnString(connStringOrLocalPath: string): SqliteSaver {
-    return new SqliteSaver(openSqliteDatabase(connStringOrLocalPath));
+  static fromConnString(
+    connStringOrLocalPath: string,
+    options?: SqliteSaverOptions,
+  ): SqliteSaver {
+    return new SqliteSaver(
+      openSqliteDatabase(connStringOrLocalPath),
+      undefined,
+      options,
+    );
   }
 
   setup(): void {
@@ -361,6 +380,9 @@ CREATE TABLE IF NOT EXISTS writes (
         `INSERT OR REPLACE INTO checkpoints (thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id, type, checkpoint, metadata) VALUES (?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(...row);
+    if (this.rollingPrune) {
+      this.pruneNamespace(thread_id, checkpoint_ns);
+    }
     return {
       configurable: {
         thread_id,
@@ -368,6 +390,59 @@ CREATE TABLE IF NOT EXISTS writes (
         checkpoint_id: checkpoint.id,
       },
     };
+  }
+
+  private pruneNamespace(threadId: string, checkpointNs: string): void {
+    const deleteOld = () => {
+      this.db
+        .prepare(
+          `DELETE FROM checkpoints
+           WHERE thread_id = ?
+             AND checkpoint_ns = ?
+             AND checkpoint_id NOT IN (
+               SELECT checkpoint_id FROM checkpoints
+               WHERE thread_id = ? AND checkpoint_ns = ?
+               ORDER BY checkpoint_id DESC
+               LIMIT ?
+             )`,
+        )
+        .run(
+          threadId,
+          checkpointNs,
+          threadId,
+          checkpointNs,
+          this.keepCheckpointsPerNamespace,
+        );
+
+      this.db
+        .prepare(
+          `DELETE FROM writes
+           WHERE thread_id = ?
+             AND checkpoint_ns = ?
+             AND checkpoint_id NOT IN (
+               SELECT checkpoint_id FROM checkpoints
+               WHERE thread_id = ? AND checkpoint_ns = ?
+               UNION
+               SELECT parent_checkpoint_id FROM checkpoints
+               WHERE thread_id = ? AND checkpoint_ns = ?
+                 AND parent_checkpoint_id IS NOT NULL
+             )`,
+        )
+        .run(
+          threadId,
+          checkpointNs,
+          threadId,
+          checkpointNs,
+          threadId,
+          checkpointNs,
+        );
+    };
+
+    if (typeof this.db.transaction === "function") {
+      this.db.transaction(deleteOld)();
+    } else {
+      deleteOld();
+    }
   }
 
   async putWrites(config: any, writes: any[], taskId: string): Promise<void> {

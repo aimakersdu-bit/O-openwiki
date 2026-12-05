@@ -3,8 +3,10 @@ import path from "node:path";
 import { useInput, useStdin, useStdout } from "ink";
 import { configureAuthProvider } from "../../auth/configure.js";
 import { runOAuthAuth } from "../../auth/oauth.js";
+import { createEntraTokenProvider } from "../../agent/entra-auth.js";
 import {
   DEFAULT_PROVIDER,
+  DEFAULT_OPENAI_COMPATIBLE_ENTRA_SCOPE,
   DEFAULT_VERTEX_LOCATION,
   getDefaultModelId,
   getProviderApiKeyEnvKey,
@@ -16,10 +18,14 @@ import {
   getProviderRegionEnvKeys,
   getProviderSecretKeyEnvKey,
   OPENWIKI_MODEL_ID_ENV_KEY,
+  OPENAI_COMPATIBLE_ENTRA_SCOPE_ENV_KEY,
   OPENWIKI_PROVIDER_ENV_KEY,
+  OPENWIKI_REASONING_EFFORT_ENV_KEY,
   type OpenWikiProvider,
   providerUsesExternalCliAuth,
   resolveConfiguredProvider,
+  resolveOpenAICompatibleAuthMode,
+  type OpenAICompatibleAuthMode,
   resolveProviderRegion,
   SELECTABLE_OPENWIKI_PROVIDERS,
 } from "../../config/constants.js";
@@ -73,6 +79,8 @@ import {
   getLangsmithRegionSelectionIndex,
   getModelSelectionIndex,
   getModelSelectionOptions,
+  getReasoningEffortSelectionIndex,
+  getReasoningEffortSelectionOptions,
   getNextStepAfterApiKey,
   getNextStepAfterBaseUrl,
   getNextStepAfterGcpLocation,
@@ -113,6 +121,7 @@ import {
   FINAL_OPTIONS,
   LANGSMITH_REGION_OPTIONS,
   ONBOARDING_TEMPLATES,
+  OPENAI_COMPATIBLE_AUTH_OPTIONS,
   POWER_MODE_OPTIONS,
   RUN_MODE_OPTIONS,
   SOURCE_CONTINUE_OPTIONS,
@@ -123,6 +132,7 @@ import type {
   LangsmithWorkspaceDraft,
   PromptInputKey,
   PromptStep,
+  ReasoningEffortSelection,
   SourceSetupOption,
   SourceSetupState,
 } from "./types.js";
@@ -169,13 +179,21 @@ export function useInitSetup({
   }
   const [selectedMode, setSelectedMode] = useState<OpenWikiRunMode>(mode);
   const [provider, setProvider] = useState<OpenWikiProvider>(initialProvider);
+  const [authMode, setAuthMode] = useState<OpenAICompatibleAuthMode>(() =>
+    initialProvider === "openai-compatible"
+      ? resolveOpenAICompatibleAuthMode()
+      : "api-key",
+  );
   const [apiKey, setApiKey] = useState<string | null>(null);
   const [baseUrl, setBaseUrl] = useState<string | null>(null);
+  const [entraScope, setEntraScope] = useState<string | null>(null);
   const [secretKey, setSecretKey] = useState<string | null>(null);
   const [region, setRegion] = useState<string | null>(null);
   const [gcpProject, setGcpProject] = useState<string | null>(null);
   const [gcpLocation, setGcpLocation] = useState<string | null>(null);
   const [modelId, setModelId] = useState<string | null>(null);
+  const [reasoningEffort, setReasoningEffort] =
+    useState<ReasoningEffortSelection | null>(null);
   const [langSmithKey, setLangSmithKey] = useState<string | null>(null);
   // LangSmith workspaces as the wizard edits them (region + key + projects),
   // seeded from the committed config; committed on completion.
@@ -213,6 +231,12 @@ export function useInitSetup({
   const [providerSelectionIndex, setProviderSelectionIndex] = useState(() =>
     getProviderSelectionIndex(initialProvider),
   );
+  const [authModeSelectionIndex, setAuthModeSelectionIndex] = useState(() =>
+    initialProvider === "openai-compatible" &&
+    resolveOpenAICompatibleAuthMode() === "entra-id"
+      ? 1
+      : 0,
+  );
   const [modelSelectionIndex, setModelSelectionIndex] = useState(() =>
     getModelSelectionIndex(
       initialProvider,
@@ -221,6 +245,8 @@ export function useInitSetup({
         getDefaultModelId(initialProvider),
     ),
   );
+  const [reasoningEffortSelectionIndex, setReasoningEffortSelectionIndex] =
+    useState(0);
   const [runModeSelectionIndex, setRunModeSelectionIndex] = useState(() =>
     getRunModeSelectionIndex(mode),
   );
@@ -275,7 +301,9 @@ export function useInitSetup({
     const validation = validateCronExpression(suggestedCronExpression);
     return validation.valid ? validation.description : suggestedCronExpression;
   }, [suggestedCronExpression]);
-  const inputDisplayWidth = getInputDisplayWidth(stdout.columns);
+  const inputDisplayWidth = getInputDisplayWidth(
+    (stdout as NodeJS.WriteStream).columns,
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -425,6 +453,7 @@ export function useInitSetup({
             provider,
             selectedMode,
             allowModeSelection,
+            authMode,
           ) ??
           getNextStepAfterApiKey(
             provider,
@@ -545,6 +574,9 @@ export function useInitSetup({
       case "provider":
         setProviderSelectionIndex(getProviderSelectionIndex(provider));
         break;
+      case "auth-mode":
+        setAuthModeSelectionIndex(authMode === "entra-id" ? 1 : 0);
+        break;
       case "run-mode":
         setRunModeSelectionIndex(getRunModeSelectionIndex(selectedMode));
         break;
@@ -588,6 +620,25 @@ export function useInitSetup({
         );
         break;
       }
+      case "reasoning-effort": {
+        const selectedModelId =
+          modelId ??
+          modelIdOverride ??
+          getSavedEnvValue(OPENWIKI_MODEL_ID_ENV_KEY) ??
+          getDefaultModelId(provider);
+        const selectedEffort =
+          reasoningEffort ??
+          getSavedEnvValue(OPENWIKI_REASONING_EFFORT_ENV_KEY) ??
+          "";
+        setReasoningEffortSelectionIndex(
+          getReasoningEffortSelectionIndex(
+            provider,
+            selectedModelId,
+            selectedEffort,
+          ),
+        );
+        break;
+      }
       case "api-key": {
         const envKey = getProviderApiKeyEnvKey(provider);
         setInput(apiKey ?? (envKey ? (getSavedEnvValue(envKey) ?? "") : ""));
@@ -608,6 +659,13 @@ export function useInitSetup({
         setInput(baseUrl ?? (envKey ? (getSavedEnvValue(envKey) ?? "") : ""));
         break;
       }
+      case "entra-scope":
+        setInput(
+          entraScope ??
+            getSavedEnvValue(OPENAI_COMPATIBLE_ENTRA_SCOPE_ENV_KEY) ??
+            DEFAULT_OPENAI_COMPATIBLE_ENTRA_SCOPE,
+        );
+        break;
       case "region": {
         const envKey = getProviderRegionEnvKey(provider);
         setInput(region ?? (envKey ? (getSavedEnvValue(envKey) ?? "") : ""));
@@ -709,6 +767,9 @@ export function useInitSetup({
         break;
       case "base-url":
         if (trimmed) setBaseUrl(trimmed);
+        break;
+      case "entra-scope":
+        if (trimmed) setEntraScope(trimmed);
         break;
       case "region":
         if (trimmed) setRegion(trimmed);
@@ -849,6 +910,19 @@ export function useInitSetup({
       return;
     }
 
+    if (step === "auth-mode") {
+      handleMenuInput(key, () =>
+        setAuthModeSelectionIndex((index) =>
+          moveSelectionIndex(
+            index,
+            key.upArrow ? -1 : 1,
+            OPENAI_COMPATIBLE_AUTH_OPTIONS.length,
+          ),
+        ),
+      );
+      return;
+    }
+
     if (step === "model" && !isCustomModelInput) {
       handleMenuInput(key, () =>
         setModelSelectionIndex((index) =>
@@ -857,6 +931,21 @@ export function useInitSetup({
             key.upArrow ? -1 : 1,
             getModelSelectionOptions(provider).length,
           ),
+        ),
+      );
+      return;
+    }
+
+    if (step === "reasoning-effort") {
+      const selectedModelId =
+        modelId ?? modelIdOverride ?? getDefaultModelId(provider);
+      const optionCount = getReasoningEffortSelectionOptions(
+        provider,
+        selectedModelId,
+      ).length;
+      handleMenuInput(key, () =>
+        setReasoningEffortSelectionIndex((index) =>
+          moveSelectionIndex(index, key.upArrow ? -1 : 1, optionCount),
         ),
       );
       return;
@@ -1175,14 +1264,23 @@ export function useInitSetup({
       setProviderConfirmed(true);
 
       if (switchedProvider) {
+        const nextAuthMode =
+          selectedProvider === "openai-compatible"
+            ? resolveOpenAICompatibleAuthMode()
+            : "api-key";
+        setAuthMode(nextAuthMode);
+        setAuthModeSelectionIndex(nextAuthMode === "entra-id" ? 1 : 0);
         setApiKey(null);
         setSecretKey(null);
         setBaseUrl(null);
+        setEntraScope(null);
         setRegion(null);
         setGcpProject(null);
         setGcpLocation(null);
         setOauthTokens(null);
         setModelId(null);
+        setReasoningEffort(null);
+        setReasoningEffortSelectionIndex(0);
       }
 
       setProviderSelectionIndex(getProviderSelectionIndex(selectedProvider));
@@ -1202,6 +1300,7 @@ export function useInitSetup({
           selectedProvider,
           selectedMode,
           allowModeSelection,
+          authMode,
         ) ??
         getNextStepAfterProvider(
           selectedProvider,
@@ -1244,6 +1343,27 @@ export function useInitSetup({
       return;
     }
 
+    if (step === "auth-mode") {
+      const selectedAuthMode =
+        OPENAI_COMPATIBLE_AUTH_OPTIONS[authModeSelectionIndex]?.id ?? "api-key";
+      setAuthMode(selectedAuthMode);
+      if (selectedAuthMode === "entra-id") {
+        setApiKey(null);
+      }
+      const nextStep = nextSetupStep(
+        "auth-mode",
+        provider,
+        selectedMode,
+        allowModeSelection,
+        selectedAuthMode,
+      );
+      if (nextStep) {
+        seedInputForStep(nextStep);
+        setStep(nextStep);
+      }
+      return;
+    }
+
     if (step === "api-key" || step === "external-cli-auth") {
       const trimmedInput = input.trim();
       const usesExternalCli = step === "external-cli-auth";
@@ -1260,7 +1380,7 @@ export function useInitSetup({
       if (
         nextApiKey === null &&
         !(usesExternalCli && externalCliAuth.kind === "detected") &&
-        !isCredentialConfigured(provider)
+        !isCredentialConfigured(provider, authMode)
       ) {
         setError(
           `${getProviderApiKeyEnvKey(provider) ?? "API key"} is required.`,
@@ -1273,7 +1393,13 @@ export function useInitSetup({
       }
       setInput("");
       const nextStep =
-        nextSetupStep(step, provider, selectedMode, allowModeSelection) ??
+        nextSetupStep(
+          step,
+          provider,
+          selectedMode,
+          allowModeSelection,
+          authMode,
+        ) ??
         getNextStepAfterApiKey(
           provider,
           modelIdOverride,
@@ -1329,6 +1455,7 @@ export function useInitSetup({
           provider,
           selectedMode,
           allowModeSelection,
+          authMode,
         ) ??
         getNextStepAfterSecretKey(
           provider,
@@ -1388,7 +1515,13 @@ export function useInitSetup({
       }
       setInput("");
       const nextStep =
-        nextSetupStep("region", provider, selectedMode, allowModeSelection) ??
+        nextSetupStep(
+          "region",
+          provider,
+          selectedMode,
+          allowModeSelection,
+          authMode,
+        ) ??
         getNextStepAfterRegion(
           provider,
           modelIdOverride,
@@ -1466,6 +1599,7 @@ export function useInitSetup({
           provider,
           selectedMode,
           allowModeSelection,
+          authMode,
         ) ??
         getNextStepAfterGcpLocation(
           provider,
@@ -1518,11 +1652,28 @@ export function useInitSetup({
         setError(`Enter a valid base URL: ${baseUrlWarnings.join(", ")}.`);
         return;
       }
+      if (provider === "openai-compatible" && authMode === "entra-id") {
+        try {
+          createEntraTokenProvider(
+            trimmedInput,
+            DEFAULT_OPENAI_COMPATIBLE_ENTRA_SCOPE,
+          );
+        } catch (validationError) {
+          setError(getErrorMessage(validationError));
+          return;
+        }
+      }
 
       setBaseUrl(trimmedInput);
       setInput("");
       const nextStep =
-        nextSetupStep("base-url", provider, selectedMode, allowModeSelection) ??
+        nextSetupStep(
+          "base-url",
+          provider,
+          selectedMode,
+          allowModeSelection,
+          authMode,
+        ) ??
         getNextStepAfterBaseUrl(
           provider,
           modelIdOverride,
@@ -1556,6 +1707,28 @@ export function useInitSetup({
       return;
     }
 
+    if (step === "entra-scope") {
+      const nextEntraScope =
+        input.trim() || DEFAULT_OPENAI_COMPATIBLE_ENTRA_SCOPE;
+      setEntraScope(nextEntraScope);
+      setInput("");
+      const nextStep = nextSetupStep(
+        "entra-scope",
+        provider,
+        selectedMode,
+        allowModeSelection,
+        authMode,
+      );
+      if (nextStep) {
+        setIsCustomModelInput(
+          nextStep === "model" && shouldStartWithCustomModelInput(provider),
+        );
+        seedInputForStep(nextStep);
+        setStep(nextStep);
+      }
+      return;
+    }
+
     if (step === "model") {
       const selectedModelId = getSelectedModelId(
         provider,
@@ -1579,37 +1752,43 @@ export function useInitSetup({
       setInput("");
       setIsCustomModelInput(false);
 
-      // LangSmith is the next spine step, but it is optional: once the user has
-      // recorded a tracing decision (LANGCHAIN_TRACING_V2 set, or a key present)
-      // do not re-prompt on a later setup pass. An explicit --init re-walk
-      // (walkAllSteps) still visits it so the whole setup can be reconfigured.
-      // getInitialStep guards direct entry at the step; this guards the forward
-      // walk, which every no-region provider reaches through the model step.
-      if (walkAllSteps || needsLangSmithStep()) {
-        // Seed from state so a key entered earlier and stepped past is not
-        // dropped.
-        seedInputForStep("langsmith");
-        setStep("langsmith");
+      const reasoningEffortOptions = getReasoningEffortSelectionOptions(
+        provider,
+        selectedModelId,
+      );
+      if (reasoningEffortOptions.length > 0) {
+        const selectedEffort =
+          reasoningEffort ??
+          getSavedEnvValue(OPENWIKI_REASONING_EFFORT_ENV_KEY) ??
+          "";
+        setReasoningEffortSelectionIndex(
+          getReasoningEffortSelectionIndex(
+            provider,
+            selectedModelId,
+            selectedEffort,
+          ),
+        );
+        setStep("reasoning-effort");
         return;
       }
 
-      // Skip straight to the credential save, preserving the recorded decision
-      // (nextLangSmithKey: langSmithKey, never rewritten) and using the freshly
-      // selected model id, since the setModelId state update above is not yet
-      // visible in this closure.
-      await continueAfterCredentials({
-        nextApiKey: apiKey,
-        nextBaseUrl: baseUrl,
-        nextSecretKey: secretKey,
-        nextRegion: region,
-        nextGcpLocation: gcpLocation,
-        nextGcpProject: gcpProject,
-        nextLangSmithKey: langSmithKey,
-        nextModelId: selectedModelId,
-        nextOAuthTokens: oauthTokens,
-        nextProvider: provider,
-        runMode: selectedMode,
-      });
+      // One setting is shared across providers/models. Clear a previous choice
+      // when the newly selected model has no compatible reasoning-effort API.
+      setReasoningEffort("");
+      await continueAfterModel(selectedModelId, "");
+      return;
+    }
+
+    if (step === "reasoning-effort") {
+      const selectedModelId =
+        modelId ?? modelIdOverride ?? getDefaultModelId(provider);
+      const selectedEffort =
+        getReasoningEffortSelectionOptions(provider, selectedModelId)[
+          reasoningEffortSelectionIndex
+        ]?.value ?? "";
+
+      setReasoningEffort(selectedEffort);
+      await continueAfterModel(selectedModelId, selectedEffort);
       return;
     }
 
@@ -1628,6 +1807,7 @@ export function useInitSetup({
         nextGcpProject: gcpProject,
         nextLangSmithKey,
         nextModelId: modelId,
+        nextReasoningEffort: reasoningEffort,
         nextOAuthTokens: oauthTokens,
         nextProvider: provider,
         runMode: selectedMode,
@@ -2052,6 +2232,36 @@ export function useInitSetup({
     returnToSourceMenu();
   }
 
+  async function continueAfterModel(
+    nextModelId: string,
+    nextReasoningEffort: ReasoningEffortSelection,
+  ): Promise<void> {
+    // LangSmith is the next spine step, but it is optional: once the user has
+    // recorded a tracing decision (LANGCHAIN_TRACING_V2 set, or a key present)
+    // do not re-prompt on a later setup pass. An explicit --init re-walk
+    // (walkAllSteps) still visits it so the whole setup can be reconfigured.
+    if (walkAllSteps || needsLangSmithStep()) {
+      seedInputForStep("langsmith");
+      setStep("langsmith");
+      return;
+    }
+
+    await continueAfterCredentials({
+      nextApiKey: apiKey,
+      nextBaseUrl: baseUrl,
+      nextSecretKey: secretKey,
+      nextRegion: region,
+      nextGcpLocation: gcpLocation,
+      nextGcpProject: gcpProject,
+      nextLangSmithKey: langSmithKey,
+      nextModelId,
+      nextReasoningEffort,
+      nextOAuthTokens: oauthTokens,
+      nextProvider: provider,
+      runMode: selectedMode,
+    });
+  }
+
   async function continueAfterCredentials(options: CompleteSetupOptions) {
     await saveCredentialUpdates(options);
 
@@ -2192,6 +2402,13 @@ export function useInitSetup({
       const updates = buildCredentialEnvUpdates(
         {
           ...options,
+          nextAuthMode:
+            options.nextProvider === "openai-compatible" ? authMode : null,
+          nextEntraScope:
+            options.nextProvider === "openai-compatible" &&
+            authMode === "entra-id"
+              ? (entraScope ?? DEFAULT_OPENAI_COMPATIBLE_ENTRA_SCOPE)
+              : null,
           // Preserve the original default-param semantics: an omitted
           // (undefined) field falls back to the current oauth tokens, but an
           // explicit null stays null.
@@ -2508,15 +2725,19 @@ export function useInitSetup({
     selectedMode,
     provider,
     providerConfirmed,
+    authMode,
+    authModeSelectionIndex,
     apiKey,
     oauthTokens,
     secretKey,
     gcpProject,
     gcpLocation,
     baseUrl,
+    entraScope,
     region,
     modelId,
     modelIdOverride,
+    reasoningEffort,
     langSmithKey,
     onboardingConfig,
     copied,
@@ -2536,6 +2757,7 @@ export function useInitSetup({
     langsmithWorkspaceSelectionIndex,
     langsmithWorkspaces,
     modelSelectionIndex,
+    reasoningEffortSelectionIndex,
     powerModeSelectionIndex,
     providerSelectionIndex,
     runModeSelectionIndex,

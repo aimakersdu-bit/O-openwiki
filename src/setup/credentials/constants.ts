@@ -4,7 +4,13 @@ import {
   OPENWIKI_TAVILY_API_KEY_ENV_KEY,
   OPENWIKI_X_CLIENT_ID_ENV_KEY,
 } from "../../config/constants.js";
+import {
+  openWikiConnectorsDisplayPath,
+  openWikiEnvDisplayPath,
+  openWikiLocalWikiDisplayPath,
+} from "../../config/openwiki-home.js";
 import type { OpenWikiRunMode } from "../../cli/commands.js";
+import type { OpenAICompatibleAuthMode } from "../../config/constants.js";
 import type { LangSmithRegion } from "../../connectors/sources/langsmith/setup.js";
 import type {
   OnboardingMode,
@@ -28,6 +34,7 @@ export const ONBOARDING_TEMPLATES = [
     id: "personal",
     name: "Personal",
     sourceIds: [
+      "custom-mcp",
       "git-repo",
       "google",
       "notion",
@@ -38,6 +45,7 @@ export const ONBOARDING_TEMPLATES = [
     suggestedSources: [
       "Gmail",
       "Notion",
+      "Custom MCP",
       "Web Search (Tavily)",
       "Hacker News",
       "X/Twitter",
@@ -49,8 +57,7 @@ export const ONBOARDING_TEMPLATES = [
 
 export const RUN_MODE_OPTIONS = [
   {
-    description:
-      "Build a local personal brain wiki in ~/.openwiki/wiki from configured sources.",
+    description: `Build a local personal brain wiki in ${openWikiLocalWikiDisplayPath} from configured sources.`,
     id: "personal",
     name: "Personal",
   },
@@ -66,6 +73,14 @@ export const RUN_MODE_OPTIONS = [
   name: string;
 }[];
 
+export const OPENAI_COMPATIBLE_AUTH_OPTIONS = [
+  { id: "api-key", label: "API key" },
+  { id: "entra-id", label: "Microsoft Entra ID" },
+] as const satisfies readonly {
+  id: OpenAICompatibleAuthMode;
+  label: string;
+}[];
+
 export const LANGSMITH_REGION_OPTIONS = [
   {
     description: "US workspaces. The default.",
@@ -78,6 +93,12 @@ export const LANGSMITH_REGION_OPTIONS = [
     host: "https://eu.api.smith.langchain.com",
     id: "eu",
     name: "EU",
+  },
+  {
+    description: "APAC workspaces.",
+    host: "https://apac.api.smith.langchain.com",
+    id: "apac",
+    name: "APAC",
   },
 ] as const satisfies readonly {
   description: string;
@@ -125,6 +146,22 @@ export const SOURCE_OPTIONS = [
       "OpenWiki uses Notion's hosted MCP OAuth flow.",
       "No client ID, client secret, or pasted Notion token is required.",
       "Approve access in the browser window when it opens.",
+    ],
+    secretInputs: [],
+  },
+  {
+    displayName: "Custom MCP",
+    examples: [
+      "Point OpenWiki at a Linear, Jira, or internal MCP server.",
+      "Ingest read-only tools from a self-hosted knowledge MCP.",
+    ],
+    id: "custom-mcp",
+    instructions: [
+      `Edit ${openWikiConnectorsDisplayPath}/custom-mcp/config.json after setup.`,
+      'Set "enabled": true and an HTTP or stdio "transport".',
+      `Put secrets only in ${openWikiEnvDisplayPath}; reference them as \${ENV_NAME} in headers/env.`,
+      "Prefer allowedTools and MCP readOnlyHint. Optionally set readOnlyOperations for a fixed pull recipe.",
+      "Do not allowlist mutating tools. This is a built-in generic MCP source, not a plugin loader.",
     ],
     secretInputs: [],
   },

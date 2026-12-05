@@ -6,8 +6,13 @@ import {
   parseFrontmatterFields,
   readFrontmatterField,
   removeFrontmatterField,
+  repairOkfFrontmatter,
+  repairPersistedFile,
   renderFrontmatter,
   setFrontmatterField,
+  setGeneratedEvent,
+  setOkfSources,
+  setOkfVerified,
   splitFrontmatter,
   validateOkfFrontmatter,
   validatePersistedFile,
@@ -41,16 +46,20 @@ describe("normalizeConceptContent", () => {
     expect(result.content).toBe(content);
   });
 
-  test("keeps a page that has a usable type even when optional fields are junk", () => {
-    // A valid `type` plus a non-string title is tolerated, not clobbered (#376).
+  test("repairs optional fields while preserving producer extensions", () => {
     const content =
       "---\ntype: Domain\ntitle: 123\ndescription: [one, two]\ncustom_ext: keep-me\n---\n\n# Orders\n";
     const result = normalizeConceptContent(content, PATH);
 
-    expect(result.changed).toBe(false);
-    expect(result.content).toBe(content);
-    // the producer extension field is preserved because nothing was rewritten
+    expect(result.changed).toBe(true);
+    expect(parseFrontmatterFields(result.content)).toMatchObject({
+      custom_ext: "keep-me",
+      title: "Orders",
+      type: "Domain",
+    });
+    expect(result.content).not.toContain("description:");
     expect(result.content).toContain("custom_ext: keep-me");
+    expect(validateOkfFrontmatter(result.content)).toEqual({ valid: true });
   });
 
   test("regenerates a page whose front matter has no type", () => {
@@ -119,6 +128,355 @@ describe("normalizeConceptContent", () => {
     expect(result.changed).toBe(false);
     expect(result.content).toBe(content);
   });
+
+  test("carries a code-owned generated event across a regeneration", () => {
+    // A type-less page is rebuilt, which drops front matter. The deterministic
+    // `generated` provenance must survive verbatim so a stamped page does not
+    // lose its recorded last-change time when it also trips the repair path.
+    const result = normalizeConceptContent(
+      '---\ntitle: Orphan\ngenerated: {by: "openwiki/0.3.1", at: "2026-08-18T09:00:00.000Z"}\n---\n\n# Orphan\n',
+      PATH,
+    );
+
+    expect(result.changed).toBe(true);
+    expect(result.content).toContain('type: "Reference"');
+    expect(result.content).toContain("openwiki_generated: true");
+    expect(result.content).toContain(
+      'generated: {by: "openwiki/0.3.1", at: "2026-08-18T09:00:00.000Z"}',
+    );
+    // The carried event is still valid OKF on the rebuilt page.
+    expect(validateOkfFrontmatter(result.content)).toEqual({ valid: true });
+  });
+
+  test("carries a multiline sources list across a regeneration", () => {
+    const result = normalizeConceptContent(
+      "---\ntitle: Orphan\nsources:\n  - id: repo-readme\n    resource: repo://README.md\n---\n\n# Orphan\n",
+      PATH,
+    );
+
+    expect(result.changed).toBe(true);
+    expect(result.content).toContain("sources:\n  - id: repo-readme");
+    expect(result.content).toContain("resource: repo://README.md");
+    expect(validateOkfFrontmatter(result.content)).toEqual({ valid: true });
+  });
+
+  test("carries a multiline verified list across a regeneration", () => {
+    const result = normalizeConceptContent(
+      "---\ntitle: Orphan\nverified:\n  - by: human:reviewer\n    at: 2026-08-20T12:00:00.000Z\n---\n\n# Orphan\n",
+      PATH,
+    );
+
+    expect(result.content).toContain("verified:\n  - by: human:reviewer");
+    expect(validateOkfFrontmatter(result.content)).toEqual({ valid: true });
+  });
+
+  test("leaves a fully authored page missing only description untouched", () => {
+    // Regression guard: `description` is intentionally never fabricated (it
+    // is optional and left for an agent to author), so it must never become a
+    // validation issue either. If it did, `repairOkfFrontmatter` could never
+    // re-validate the repaired result and would fall through to
+    // `rebuildMinimalConcept`, which discards `tags`/`sources`/`verified`/
+    // `status` - the page's link to its Claims evidence - on every run.
+    const content =
+      '---\ntype: Guide\ntitle: "Deploying the worker"\ntags:\n  - infra\nsources:\n  - id: repo-readme\n    resource: repo://README.md\nverified:\n  - by: human:reviewer\n    at: "2026-08-20T12:00:00.000Z"\nstatus: stable\n---\n\n# Deploying the worker\n';
+
+    expect(validateOkfFrontmatter(content)).toEqual({ valid: true });
+
+    const result = normalizeConceptContent(content, PATH);
+
+    expect(result.changed).toBe(false);
+    expect(result.content).toBe(content);
+    expect(result.content).toContain("tags:\n  - infra");
+    expect(result.content).toContain("sources:\n  - id: repo-readme");
+    expect(result.content).toContain("verified:\n  - by: human:reviewer");
+    expect(result.content).toContain("status: stable");
+    expect(validateOkfFrontmatter(result.content)).toEqual({ valid: true });
+  });
+});
+
+describe("repairOkfFrontmatter", () => {
+  test.each([
+    {
+      field: "type",
+      yaml: "type: [Reference]",
+      expected: {
+        openwiki_generated: true,
+        title: "Page",
+        type: "Referenca",
+      },
+    },
+    {
+      field: "title",
+      yaml: "type: Guide\ntitle: 42",
+      expected: { title: "Page", type: "Guide" },
+    },
+    {
+      field: "description",
+      yaml: "type: Guide\ndescription: [invalid]",
+      absent: "description",
+    },
+    {
+      field: "resource",
+      yaml: "type: Guide\nresource: {invalid: true}",
+      absent: "resource",
+    },
+    {
+      field: "timestamp",
+      yaml: "type: Guide\ntimestamp: []",
+      absent: "timestamp",
+    },
+    {
+      field: "tags",
+      yaml: 'type: Guide\ntags: [docs, 7, "", api]',
+      expected: { tags: ["docs", "api"] },
+    },
+    {
+      field: "generated",
+      yaml: "type: Guide\ngenerated: {at: 2026-08-20T00:00:00Z}",
+      absent: "generated",
+    },
+    {
+      field: "verified",
+      yaml: "type: Guide\nverified:\n  - {by: human:reviewer, at: 2026-08-20T00:00:00Z}\n  - {by: human:broken, at: someday}",
+      expected: {
+        verified: [{ by: "human:reviewer", at: "2026-08-20T00:00:00Z" }],
+      },
+    },
+    {
+      field: "sources",
+      yaml: "type: Guide\nsources:\n  - {id: good, resource: repo://README.md}\n  - {id: missing-resource}",
+      expected: {
+        sources: [{ id: "good", resource: "repo://README.md" }],
+      },
+    },
+    {
+      field: "status",
+      yaml: "type: Guide\nstatus: reviewed",
+      absent: "status",
+    },
+    {
+      field: "stale_after",
+      yaml: "type: Guide\nstale_after: someday",
+      absent: "stale_after",
+    },
+  ])("deterministically degrades invalid $field metadata", (fixture) => {
+    const content = `---\n${fixture.yaml}\nproducer_extension: keep\n---\n\n# Page\n\nAuthored body.\n`;
+    const repaired = repairOkfFrontmatter(content, PATH, "Referenca");
+    const fields = parseFrontmatterFields(repaired.content);
+
+    expect(repaired.changed).toBe(true);
+    expect(fields).toMatchObject({
+      producer_extension: "keep",
+      ...(fixture.expected ?? {}),
+    });
+    if (fixture.absent) expect(fields).not.toHaveProperty(fixture.absent);
+    expect(repaired.content).toContain("# Page\n\nAuthored body.\n");
+    expect(validateOkfFrontmatter(repaired.content)).toEqual({ valid: true });
+  });
+
+  test("falls back to minimal valid metadata for an unusable YAML mapping", () => {
+    const repaired = repairOkfFrontmatter(
+      "---\ntype: Guide\ntype: Domain\n---\n\n# Page\n\nBody.\n",
+      PATH,
+    );
+
+    expect(parseFrontmatterFields(repaired.content)).toEqual({
+      openwiki_generated: true,
+      title: "Page",
+      type: "Reference",
+    });
+    expect(repaired.content).toContain("# Page\n\nBody.\n");
+    expect(validateOkfFrontmatter(repaired.content)).toEqual({ valid: true });
+  });
+
+  test("repairs a compact tag list without collapsing the page", () => {
+    const repaired = repairOkfFrontmatter(
+      "---\ntype: Guide\ntitle: My Guide\ntags:\n- docs\n- 7\ncustom: keep\n---\n\n# Page\n\nBody.\n",
+      PATH,
+    );
+
+    expect(parseFrontmatterFields(repaired.content)).toMatchObject({
+      type: "Guide",
+      title: "My Guide",
+      custom: "keep",
+      tags: ["docs"],
+    });
+    expect(repaired.content).not.toContain("openwiki_generated");
+    expect(validateOkfFrontmatter(repaired.content)).toEqual({ valid: true });
+  });
+});
+
+describe("setOkfSources", () => {
+  test("adds a structured sources list without rewriting sibling fields", () => {
+    const result = setOkfSources(
+      '---\ntype: Reference\ngenerated: {by: "openwiki/0.3.3"}\ncustom: keep\n---\n\n# Page\n',
+      [
+        {
+          id: "openwiki-source-one",
+          resource: "repo://src/page.ts#L1-L4",
+        },
+      ],
+    );
+
+    expect(result).toContain(
+      'generated: {by: "openwiki/0.3.3"}\ncustom: keep\nsources:',
+    );
+    expect(parseFrontmatterFields(result)?.sources).toEqual([
+      {
+        id: "openwiki-source-one",
+        resource: "repo://src/page.ts#L1-L4",
+      },
+    ]);
+    expect(validateOkfFrontmatter(result)).toEqual({ valid: true });
+  });
+
+  test("replaces every continuation line and removes an empty list", () => {
+    const original =
+      "---\ntype: Reference\nsources:\n  - id: old\n    resource: repo://old.ts\ntitle: Page\n---\n\n# Page\n";
+    const replaced = setOkfSources(original, [
+      { id: "new", resource: "repo://new.ts" },
+    ]);
+
+    expect(replaced).not.toContain("repo://old.ts");
+    expect(replaced).toContain("repo://new.ts");
+    expect(replaced).toContain("title: Page");
+    expect(setOkfSources(replaced, [])).toBe(
+      "---\ntype: Reference\ntitle: Page\n---\n\n# Page\n",
+    );
+  });
+
+  test("replaces a compact source list written at the key's own column", () => {
+    const original =
+      "---\ntype: Guide\ntitle: My Guide\nsources:\n- id: mine\n  resource: repo://README.md\ncustom: keep\n---\n\n# Page\n";
+    const replaced = setOkfSources(original, [
+      { id: "mine", resource: "repo://README.md" },
+      { id: "openwiki-source-one", resource: "repo://src/page.ts" },
+    ]);
+
+    expect(replaced).not.toContain("repo://README.md\n- id:");
+    expect(replaced.match(/repo:\/\/README\.md/gu)).toHaveLength(1);
+    expect(parseFrontmatterFields(replaced)).toMatchObject({
+      type: "Guide",
+      title: "My Guide",
+      custom: "keep",
+    });
+    expect(parseFrontmatterFields(replaced)?.sources).toHaveLength(2);
+    expect(validateOkfFrontmatter(replaced)).toEqual({ valid: true });
+  });
+
+  test("removes a compact source list without leaving orphaned items", () => {
+    const original =
+      "---\ntype: Reference\nsources:\n- id: old\n  resource: repo://old.ts\ntitle: Page\n---\n\n# Page\n";
+
+    expect(setOkfSources(original, [])).toBe(
+      "---\ntype: Reference\ntitle: Page\n---\n\n# Page\n",
+    );
+  });
+});
+
+describe("setOkfVerified", () => {
+  test("replaces a multiline event list without rewriting sibling fields", () => {
+    const original =
+      "---\ntype: Reference\nverified:\n  - by: openwiki/0.3.2\n    at: old\ncustom: keep\n---\n\n# Page\n";
+    const result = setOkfVerified(original, [
+      { by: "human:reviewer", at: "2026-08-20T11:00:00.000Z" },
+      { by: "openwiki/0.3.3", at: "2026-08-20T12:00:00.000Z" },
+    ]);
+
+    expect(result).not.toContain("openwiki/0.3.2");
+    expect(result).toContain("custom: keep");
+    expect(parseFrontmatterFields(result)?.verified).toEqual([
+      { by: "human:reviewer", at: "2026-08-20T11:00:00.000Z" },
+      { by: "openwiki/0.3.3", at: "2026-08-20T12:00:00.000Z" },
+    ]);
+    expect(setOkfVerified(result, [])).not.toContain("verified:");
+  });
+
+  test("replaces a compact event list written at the key's own column", () => {
+    const original =
+      '---\ntype: Reference\nverified:\n- by: human:old\n  at: "2026-08-19T00:00:00.000Z"\ntitle: Page\n---\n\n# Page\n';
+    const result = setOkfVerified(original, [
+      { by: "human:reviewer", at: "2026-08-20T11:00:00.000Z" },
+    ]);
+
+    expect(result).not.toContain("human:old");
+    expect(result).toContain("title: Page");
+    expect(parseFrontmatterFields(result)?.verified).toEqual([
+      { by: "human:reviewer", at: "2026-08-20T11:00:00.000Z" },
+    ]);
+    expect(validateOkfFrontmatter(result)).toEqual({ valid: true });
+  });
+});
+
+describe("setGeneratedEvent", () => {
+  test("appends a generated flow mapping, preserving other lines", () => {
+    expect(
+      setGeneratedEvent(
+        "---\ntype: Reference\ntitle: Page\n---\n\n# Page\n",
+        "openwiki/0.3.1",
+        "2026-08-18T09:00:00.000Z",
+      ),
+    ).toBe(
+      '---\ntype: Reference\ntitle: Page\ngenerated: { by: "openwiki/0.3.1", at: "2026-08-18T09:00:00.000Z" }\n---\n\n# Page\n',
+    );
+  });
+
+  test("replaces an existing generated event in place", () => {
+    expect(
+      setGeneratedEvent(
+        '---\ntype: Reference\ngenerated: {by: "human:steve"}\ntitle: Page\n---\n\n# Page\n',
+        "openwiki/0.3.1",
+        "2026-08-18T09:00:00.000Z",
+      ),
+    ).toBe(
+      '---\ntype: Reference\ngenerated: { by: "openwiki/0.3.1", at: "2026-08-18T09:00:00.000Z" }\ntitle: Page\n---\n\n# Page\n',
+    );
+  });
+
+  test("replaces a multiline generated mapping as one complete field", () => {
+    const stamped = setGeneratedEvent(
+      '---\ntype: Reference\ngenerated:\n  by: openwiki/0.3.0\n  at: "2026-08-17T09:00:00.000Z"\ntitle: Page\n---\n\n# Page\n',
+      "openwiki/0.3.1",
+      "2026-08-18T09:00:00.000Z",
+    );
+
+    expect(stamped).toBe(
+      '---\ntype: Reference\ngenerated: { by: "openwiki/0.3.1", at: "2026-08-18T09:00:00.000Z" }\ntitle: Page\n---\n\n# Page\n',
+    );
+    expect(validateOkfFrontmatter(stamped)).toEqual({ valid: true });
+  });
+
+  test("emits a bare {by} event when no time is supplied", () => {
+    expect(
+      setGeneratedEvent(
+        "---\ntype: Reference\n---\n\n# Page\n",
+        "openwiki/0.3.1",
+      ),
+    ).toBe(
+      '---\ntype: Reference\ngenerated: { by: "openwiki/0.3.1" }\n---\n\n# Page\n',
+    );
+  });
+
+  test("prepends a minimal block when the page has no front matter", () => {
+    expect(
+      setGeneratedEvent(
+        "# Page\nBody.\n",
+        "openwiki/0.3.1",
+        "2026-08-18T09:00:00.000Z",
+      ),
+    ).toBe(
+      '---\ngenerated: { by: "openwiki/0.3.1", at: "2026-08-18T09:00:00.000Z" }\n---\n\n# Page\nBody.\n',
+    );
+  });
+
+  test("produces front matter the validator accepts", () => {
+    const stamped = setGeneratedEvent(
+      "---\ntype: Reference\n---\n\n# Page\n",
+      "openwiki/0.3.1",
+      "2026-08-18T09:00:00.000Z",
+    );
+    expect(validateOkfFrontmatter(stamped)).toEqual({ valid: true });
+  });
 });
 
 describe("setFrontmatterField", () => {
@@ -180,6 +538,15 @@ describe("removeFrontmatterField", () => {
     ).toBe(content);
   });
 
+  test("removes a complete multiline mapping", () => {
+    expect(
+      removeFrontmatterField(
+        '---\ntype: Reference\ngenerated:\n  by: openwiki/0.3.0\n  at: "2026-08-17T09:00:00.000Z"\ntitle: Page\n---\n\n# Page\n',
+        "generated",
+      ),
+    ).toBe("---\ntype: Reference\ntitle: Page\n---\n\n# Page\n");
+  });
+
   test("returns the content unchanged when there is no block", () => {
     const content = "# Page\nNo front matter.\n";
     expect(
@@ -194,6 +561,24 @@ describe("removeFrontmatterField", () => {
         "openwiki_translation_pending",
       ),
     ).toBe("# Page\n");
+  });
+
+  test("removes a compact list without leaving orphaned items", () => {
+    expect(
+      removeFrontmatterField(
+        "---\ntype: Reference\ntags:\n- docs\n- api\ntitle: Page\n---\n\n# Page\n",
+        "tags",
+      ),
+    ).toBe("---\ntype: Reference\ntitle: Page\n---\n\n# Page\n");
+  });
+
+  test("keeps a sibling field whose name starts with a dash", () => {
+    const original =
+      "---\ntype: Reference\ntags:\n- docs\n-dashed: keep\ntitle: Page\n---\n\n# Page\n";
+
+    expect(removeFrontmatterField(original, "tags")).toBe(
+      "---\ntype: Reference\n-dashed: keep\ntitle: Page\n---\n\n# Page\n",
+    );
   });
 });
 
@@ -358,6 +743,33 @@ describe("validatePersistedFile", () => {
         valid: false,
       });
     }
+  });
+});
+
+describe("repairPersistedFile", () => {
+  test("writes and re-validates a deterministic repair", async () => {
+    let content =
+      "---\ntype: Guide\nstatus: reviewed\n---\n\n# Page\n\nBody.\n";
+    const backend = {
+      readRaw: vi.fn(() => ({
+        data: {
+          content,
+          mimeType: "text/markdown",
+          created_at: "2026-07-13T00:00:00.000Z",
+          modified_at: "2026-07-13T00:00:00.000Z",
+        },
+      })),
+      write: vi.fn((_path: string, next: string) => {
+        content = next;
+        return {};
+      }),
+    } as unknown as BackendProtocolV2;
+
+    await expect(
+      repairPersistedFile(backend, "/openwiki/page.md"),
+    ).resolves.toEqual({ changed: true, validation: { valid: true } });
+    expect(content).not.toContain("status:");
+    expect(content).toContain("# Page\n\nBody.\n");
   });
 });
 

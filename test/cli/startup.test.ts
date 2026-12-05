@@ -20,9 +20,13 @@ import {
   OPENAI_CHATGPT_ACCOUNT_ID_ENV_KEY,
   OPENAI_CHATGPT_EXPIRES_AT_ENV_KEY,
   OPENAI_CHATGPT_REFRESH_TOKEN_ENV_KEY,
+  OPENAI_COMPATIBLE_API_KEY_ENV_KEY,
+  OPENAI_COMPATIBLE_AUTH_ENV_KEY,
+  OPENAI_COMPATIBLE_BASE_URL_ENV_KEY,
   OPENROUTER_API_KEY_ENV_KEY,
   OPENWIKI_PROVIDER_ENV_KEY,
 } from "../../src/config/constants.ts";
+import { ClaimsStore } from "../../src/claims/brains/code/store.ts";
 
 const execFileAsync = promisify(execFile);
 const MANAGED_ENV_KEYS = [
@@ -41,6 +45,9 @@ const MANAGED_ENV_KEYS = [
   OPENAI_CHATGPT_REFRESH_TOKEN_ENV_KEY,
   OPENAI_CHATGPT_EXPIRES_AT_ENV_KEY,
   OPENAI_CHATGPT_ACCOUNT_ID_ENV_KEY,
+  OPENAI_COMPATIBLE_API_KEY_ENV_KEY,
+  OPENAI_COMPATIBLE_AUTH_ENV_KEY,
+  OPENAI_COMPATIBLE_BASE_URL_ENV_KEY,
 ] as const;
 const originalEnv = new Map(
   MANAGED_ENV_KEYS.map((key) => [key, process.env[key]]),
@@ -64,6 +71,12 @@ async function createRepoWithOpenWiki(): Promise<string> {
     "# Quickstart\n",
     "utf8",
   );
+  const store = new ClaimsStore(repo);
+  await store.writePage("/openwiki/quickstart.md", {
+    schemaVersion: 1,
+    pageVersion: await store.hashPage("/openwiki/quickstart.md"),
+    claims: [],
+  });
   await git(repo, ["add", "."]);
   await git(repo, ["commit", "-m", "initial"]);
   return repo;
@@ -120,6 +133,9 @@ beforeEach(() => {
   delete process.env[OPENAI_CHATGPT_REFRESH_TOKEN_ENV_KEY];
   delete process.env[OPENAI_CHATGPT_EXPIRES_AT_ENV_KEY];
   delete process.env[OPENAI_CHATGPT_ACCOUNT_ID_ENV_KEY];
+  delete process.env[OPENAI_COMPATIBLE_API_KEY_ENV_KEY];
+  delete process.env[OPENAI_COMPATIBLE_AUTH_ENV_KEY];
+  delete process.env[OPENAI_COMPATIBLE_BASE_URL_ENV_KEY];
   delete process.env[AWS_DEFAULT_REGION_ENV_KEY];
   delete process.env[AWS_ACCESS_KEY_ID_ENV_KEY];
   delete process.env[AWS_REGION_ENV_KEY];
@@ -138,6 +154,33 @@ afterEach(() => {
 });
 
 describe("resolveStartupCommand", () => {
+  test("allows a non-interactive Entra run without an API key", async () => {
+    process.env[OPENWIKI_PROVIDER_ENV_KEY] = "openai-compatible";
+    process.env[OPENAI_COMPATIBLE_AUTH_ENV_KEY] = "entra-id";
+    process.env[OPENAI_COMPATIBLE_BASE_URL_ENV_KEY] =
+      "https://gateway.example.com/openai/v1";
+    const command = updatePrintCommand({ userMessage: "refresh API docs" });
+
+    expect(await resolveStartupCommand(command, { isStdinTTY: false })).toBe(
+      command,
+    );
+  });
+
+  test("still requires an API key in the default OpenAI-compatible mode", async () => {
+    process.env[OPENWIKI_PROVIDER_ENV_KEY] = "openai-compatible";
+    const result = await resolveStartupCommand(
+      updatePrintCommand({ userMessage: "refresh API docs" }),
+      { isStdinTTY: false },
+    );
+
+    expect(result.kind).toBe("error");
+    if (result.kind === "error") {
+      expect(result.message).toContain(
+        `${OPENAI_COMPATIBLE_API_KEY_ENV_KEY} is required`,
+      );
+    }
+  });
+
   test("fails fast for non-TTY interactive chat without a message", async () => {
     const result = await resolveStartupCommand(
       {
@@ -173,6 +216,25 @@ describe("resolveStartupCommand", () => {
     expect(result).toBe(command);
   });
 
+  test("requires credentials when a clean update requests a language change", async () => {
+    const repo = await createRepoWithOpenWiki();
+    const head = await git(repo, ["rev-parse", "HEAD"]);
+    await writeLastUpdate(repo, head);
+
+    const result = await resolveStartupCommand(
+      updatePrintCommand({ language: "fr" }),
+      {
+        cwd: repo,
+        isStdinTTY: false,
+      },
+    );
+
+    expect(result.kind).toBe("error");
+    if (result.kind === "error") {
+      expect(result.message).toContain("OPENROUTER_API_KEY is required");
+    }
+  });
+
   test("still requires credentials when update --print has source changes", async () => {
     const repo = await createRepoWithOpenWiki();
     const head = await git(repo, ["rev-parse", "HEAD"]);
@@ -192,6 +254,27 @@ describe("resolveStartupCommand", () => {
     if (result.kind === "error") {
       expect(result.message).toContain("OPENROUTER_API_KEY is required");
     }
+  });
+
+  test("skips credentials when only the stored page hash has drifted", async () => {
+    const repo = await createRepoWithOpenWiki();
+    await writeFile(
+      path.join(repo, "openwiki", "quickstart.md"),
+      "# Quickstart\nChanged outside Claims\n",
+      "utf8",
+    );
+    await git(repo, ["add", "openwiki/quickstart.md"]);
+    await git(repo, ["commit", "-m", "desynchronize wiki page"]);
+    const head = await git(repo, ["rev-parse", "HEAD"]);
+    await writeLastUpdate(repo, head);
+
+    const command = updatePrintCommand();
+    const result = await resolveStartupCommand(command, {
+      cwd: repo,
+      isStdinTTY: false,
+    });
+
+    expect(result).toBe(command);
   });
 
   test("still requires credentials when an update message is supplied", async () => {

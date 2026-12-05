@@ -727,3 +727,88 @@ func TestCompletenessCache_StaticAndWikiInvalidation(t *testing.T) {
 		t.Fatal("expected IsWikiDirComplete=false after marker removed and cache invalidated")
 	}
 }
+
+func envLookup(env []string, key string) (string, bool) {
+	prefix := key + "="
+	val := ""
+	found := false
+	for _, entry := range env {
+		if strings.HasPrefix(entry, prefix) {
+			val = strings.TrimPrefix(entry, prefix)
+			found = true
+		}
+	}
+	return val, found
+}
+
+func envCount(env []string, key string) int {
+	prefix := key + "="
+	count := 0
+	for _, entry := range env {
+		if strings.HasPrefix(entry, prefix) {
+			count++
+		}
+	}
+	return count
+}
+
+func TestCreateOpenWikiCmdWithHome_StabilityDefaultsAndNodeMemoryCap(t *testing.T) {
+	t.Setenv("NODE_OPTIONS", "")
+	t.Setenv("OPENWIKI_NODE_MAX_OLD_SPACE_MB", "")
+	t.Setenv("OPENWIKI_SUMMARY_TRIGGER_TOKENS", "")
+	t.Setenv("OPENWIKI_SUMMARY_KEEP_TOKENS", "")
+	t.Setenv("OPENWIKI_RECURSION_LIMIT", "")
+	t.Setenv("OPENWIKI_SCAN_EXCLUDE_DIRS", "")
+
+	b := NewBuilder("openwiki", "", "", t.TempDir())
+	cmd := b.createOpenWikiCmdWithHome(42, t.TempDir(), t.TempDir(), "code", "--update", "--print")
+
+	if cnt := envCount(cmd.Env, "NODE_OPTIONS"); cnt != 1 {
+		t.Fatalf("expected exactly 1 NODE_OPTIONS entry, got %d", cnt)
+	}
+	nodeOpts, ok := envLookup(cmd.Env, "NODE_OPTIONS")
+	if !ok || !strings.Contains(nodeOpts, "--max-old-space-size=2048") {
+		t.Fatalf("expected NODE_OPTIONS to contain --max-old-space-size=2048, got %q", nodeOpts)
+	}
+
+	expectations := map[string]string{
+		"OPENWIKI_SUMMARY_TRIGGER_TOKENS": "75000",
+		"OPENWIKI_SUMMARY_KEEP_TOKENS":    "15000",
+		"OPENWIKI_RECURSION_LIMIT":        "400",
+		"OPENWIKI_SCAN_EXCLUDE_DIRS":      defaultOrchestratorScanExcludeDirs,
+	}
+	for k, want := range expectations {
+		got, exists := envLookup(cmd.Env, k)
+		if !exists || got != want {
+			t.Fatalf("expected %s=%q, got %q (exists=%v)", k, want, got, exists)
+		}
+	}
+}
+
+func TestCreateOpenWikiCmdWithHome_RespectsExplicitStabilityOverrides(t *testing.T) {
+	t.Setenv("NODE_OPTIONS", "--max-old-space-size=4096")
+	t.Setenv("OPENWIKI_SUMMARY_TRIGGER_TOKENS", "50000")
+	t.Setenv("OPENWIKI_RECURSION_LIMIT", "600")
+	t.Setenv("OPENWIKI_SCAN_EXCLUDE_DIRS", "node_modules,dist")
+
+	b := NewBuilder("openwiki", "", "", t.TempDir())
+	cmd := b.createOpenWikiCmdWithHome(7, t.TempDir(), t.TempDir(), "code", "--update", "--print")
+
+	nodeOpts, _ := envLookup(cmd.Env, "NODE_OPTIONS")
+	if strings.Contains(nodeOpts, "--max-old-space-size=2048") {
+		t.Fatalf("expected existing --max-old-space-size=4096 to be preserved, got %q", nodeOpts)
+	}
+	if !strings.Contains(nodeOpts, "--max-old-space-size=4096") {
+		t.Fatalf("expected --max-old-space-size=4096 in NODE_OPTIONS, got %q", nodeOpts)
+	}
+
+	if got, _ := envLookup(cmd.Env, "OPENWIKI_SUMMARY_TRIGGER_TOKENS"); got != "50000" {
+		t.Fatalf("expected explicit OPENWIKI_SUMMARY_TRIGGER_TOKENS=50000, got %q", got)
+	}
+	if got, _ := envLookup(cmd.Env, "OPENWIKI_RECURSION_LIMIT"); got != "600" {
+		t.Fatalf("expected explicit OPENWIKI_RECURSION_LIMIT=600, got %q", got)
+	}
+	if got, _ := envLookup(cmd.Env, "OPENWIKI_SCAN_EXCLUDE_DIRS"); got != "node_modules,dist" {
+		t.Fatalf("expected explicit OPENWIKI_SCAN_EXCLUDE_DIRS=node_modules,dist, got %q", got)
+	}
+}

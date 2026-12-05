@@ -87,7 +87,7 @@ export class OpenWikiIgnoreRule {
    * spans anything, `*` matches within a single path segment, and `?` matches
    * one non-slash character. All other characters are escaped as literals.
    */
-  private static globToRegexSource(pattern: string): string {
+  static globToRegexSource(pattern: string): string {
     let source = "";
 
     for (let index = 0; index < pattern.length; index += 1) {
@@ -257,6 +257,20 @@ export class OpenWikiIgnore {
   }
 
   /**
+   * Whether any negation (`!`) rule is present.
+   */
+  get hasNegation(): boolean {
+    return this.rules.some((rule) => rule.negated);
+  }
+
+  /**
+   * Whether a directory subtree can be safely skipped completely during walk.
+   */
+  canPruneDirectory(dirPath: string): boolean {
+    return !this.hasNegation && this.ignores(dirPath, true);
+  }
+
+  /**
    * Report whether `filePath` is excluded by the ruleset.
    *
    * The path is first canonicalized by {@link normalizeIgnorePath} so that
@@ -323,4 +337,17 @@ function parseIgnoreLine(line: string): string | undefined {
   }
 
   return trimmedLine;
+}
+
+/**
+ * Compile a gitignore/glob pattern (supporting `**\/`, `**`, `*`, `?`) into a
+ * full-path RegExp matched against a normalized repo-relative path.
+ */
+export function compileGlobPattern(pattern: string): RegExp {
+  const cleaned = pattern
+    .replace(/\\/gu, "/")
+    .replace(/^\.\/+/u, "")
+    .replace(/^\/+/u, "");
+  const source = OpenWikiIgnoreRule.globToRegexSource(cleaned);
+  return new RegExp(`^${source}$`, "u");
 }

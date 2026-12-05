@@ -1,13 +1,14 @@
-import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { OpenWikiIgnore } from "../../src/agent/openwiki-ignore.ts";
 import {
   getUpdateNoopStatus,
   shouldCheckUpdateNoop,
+  writeLastUpdateMetadata,
 } from "../../src/agent/utils.ts";
 
 const execFileAsync = promisify(execFile);
@@ -63,6 +64,29 @@ describe("getUpdateNoopStatus", () => {
     expect(status.shouldSkip).toBe(true);
   });
 
+  test("does not skip a clean update that requests a different language", async () => {
+    const repo = await createRepoWithOpenWiki();
+    const head = await git(repo, ["rev-parse", "HEAD"]);
+    await writeLastUpdate(repo, head, { language: "en" });
+
+    const status = await getUpdateNoopStatus(repo, undefined, "fr");
+
+    expect(status).toEqual({
+      shouldSkip: false,
+      reason: "output language changed",
+    });
+  });
+
+  test("still skips an equivalent primary-language request", async () => {
+    const repo = await createRepoWithOpenWiki();
+    const head = await git(repo, ["rev-parse", "HEAD"]);
+    await writeLastUpdate(repo, head, { language: "en" });
+
+    const status = await getUpdateNoopStatus(repo, undefined, "en-GB");
+
+    expect(status.shouldSkip).toBe(true);
+  });
+
   test("detects a no-op when only the committed run metadata is dirty", async () => {
     // A committed wiki leaves openwiki/.last-update.json tracked, so the next
     // run sees it as an unstaged modification: " M openwiki/.last-update.json".
@@ -72,6 +96,21 @@ describe("getUpdateNoopStatus", () => {
     await git(repo, ["commit", "-m", "record update"]);
     const head = await git(repo, ["rev-parse", "HEAD"]);
     await writeLastUpdate(repo, head);
+
+    const status = await getUpdateNoopStatus(repo);
+
+    expect(status.shouldSkip).toBe(true);
+  });
+
+  test("detects a no-op when migration only adds the page manifest", async () => {
+    const repo = await createRepoWithOpenWiki();
+    const head = await git(repo, ["rev-parse", "HEAD"]);
+    await writeLastUpdate(repo, head);
+    await writeFile(
+      path.join(repo, "openwiki", ".page-manifest.json"),
+      '{"schemaVersion":1,"pages":{}}\n',
+      "utf8",
+    );
 
     const status = await getUpdateNoopStatus(repo);
 
@@ -169,6 +208,185 @@ describe("getUpdateNoopStatus", () => {
     const status = await getUpdateNoopStatus(repo);
 
     expect(status.shouldSkip).toBe(false);
+  });
+});
+
+describe("no-op metadata refresh", () => {
+  // The fast-skip path in runOpenWikiAgent re-writes .last-update.json with the
+  // model and language surfaced by getUpdateNoopStatus. These guard that the
+  // persisted language survives that refresh: dropping it makes the next real
+  // update revert a non-English wiki back to "en".
+  async function readPersistedMetadata(
+    repo: string,
+  ): Promise<Record<string, unknown>> {
+    const raw = await readFile(
+      path.join(repo, "openwiki", ".last-update.json"),
+      "utf8",
+    );
+    return JSON.parse(raw) as Record<string, unknown>;
+  }
+
+  test("surfaces the persisted language on a skip", async () => {
+    const repo = await createRepoWithOpenWiki();
+    const head = await git(repo, ["rev-parse", "HEAD"]);
+    await writeLastUpdate(repo, head, { language: "fr" });
+
+    const status = await getUpdateNoopStatus(repo);
+
+    expect(status).toMatchObject({ shouldSkip: true, language: "fr" });
+  });
+
+  test("refresh preserves the language surfaced by the skip", async () => {
+    const repo = await createRepoWithOpenWiki();
+    const head = await git(repo, ["rev-parse", "HEAD"]);
+    await writeLastUpdate(repo, head, { language: "fr" });
+
+    const status = await getUpdateNoopStatus(repo);
+    if (!status.shouldSkip) {
+      throw new Error(`expected a skip, got: ${status.reason}`);
+    }
+
+    // Mirror runOpenWikiAgent's fast-skip refresh call exactly.
+    await writeLastUpdateMetadata(
+      "update",
+      repo,
+      status.model,
+      "repository",
+      "complete",
+      status.language,
+    );
+
+    const metadata = await readPersistedMetadata(repo);
+    expect(metadata.language).toBe("fr");
+    expect(metadata.status).toBe("complete");
+  });
+
+  test("omits language when the wiki was never tagged with one", async () => {
+    const repo = await createRepoWithOpenWiki();
+    const head = await git(repo, ["rev-parse", "HEAD"]);
+    await writeLastUpdate(repo, head);
+
+    const status = await getUpdateNoopStatus(repo);
+    if (!status.shouldSkip) {
+      throw new Error(`expected a skip, got: ${status.reason}`);
+    }
+    expect(status.language).toBeUndefined();
+
+    await writeLastUpdateMetadata(
+      "update",
+      repo,
+      status.model,
+      "repository",
+      "complete",
+      status.language,
+    );
+
+    const metadata = await readPersistedMetadata(repo);
+    expect(metadata).not.toHaveProperty("language");
+  });
+});
+
+describe("writeLastUpdateMetadata gitHead", () => {
+  async function readPersistedMetadata(
+    repo: string,
+  ): Promise<Record<string, unknown>> {
+    const raw = await readFile(
+      path.join(repo, "openwiki", ".last-update.json"),
+      "utf8",
+    );
+    return JSON.parse(raw) as Record<string, unknown>;
+  }
+
+  test("records the commit id of the current HEAD", async () => {
+    const repo = await createRepoWithOpenWiki();
+    const head = await git(repo, ["rev-parse", "HEAD"]);
+
+    await writeLastUpdateMetadata("init", repo, "model", "repository");
+
+    const metadata = await readPersistedMetadata(repo);
+    expect(metadata.gitHead).toBe(head);
+  });
+
+  test("omits gitHead for a repository with no commits", async () => {
+    const repo = await mkdtemp(path.join(tmpdir(), "openwiki-empty-repo-"));
+    await git(repo, ["init"]);
+    await mkdir(path.join(repo, "openwiki"));
+
+    await writeLastUpdateMetadata("init", repo, "model", "repository");
+
+    const metadata = await readPersistedMetadata(repo);
+    expect(metadata).not.toHaveProperty("gitHead");
+  });
+});
+
+describe("writeLastUpdateMetadata atomicity", () => {
+  // Mirrors the analogous ~/.openwiki/.env fix (#407): a failed write must
+  // not leave .last-update.json truncated. A torn/empty file here reads back
+  // as "no prior metadata" via readLastUpdate's SyntaxError guard, silently
+  // discarding the crash guard's interrupted-status signal and defeating the
+  // update no-op check.
+  test("a failed write leaves the existing .last-update.json intact", async () => {
+    const repo = await createRepoWithOpenWiki();
+    const original = `${JSON.stringify({
+      updatedAt: new Date().toISOString(),
+      command: "update",
+      gitHead: "0000000000000000000000000000000000000000",
+      model: "test-model",
+      status: "complete",
+    })}\n`;
+    await writeFile(
+      path.join(repo, "openwiki", ".last-update.json"),
+      original,
+      "utf8",
+    );
+
+    // Re-import against a writeFile that emulates O_TRUNC-then-ENOSPC: it
+    // truncates whatever path it is handed, then throws. mkdir/readFile/
+    // rename stay real.
+    vi.resetModules();
+    vi.doMock("node:fs/promises", async () => {
+      const actual =
+        await vi.importActual<typeof import("node:fs/promises")>(
+          "node:fs/promises",
+        );
+      return {
+        ...actual,
+        default: actual,
+        writeFile: vi.fn(
+          async (file: Parameters<typeof actual.writeFile>[0]) => {
+            await actual.writeFile(file, "");
+            const error: NodeJS.ErrnoException = new Error(
+              "ENOSPC: no space left on device",
+            );
+            error.code = "ENOSPC";
+            throw error;
+          },
+        ),
+      };
+    });
+
+    try {
+      const failingUtils = await import("../../src/agent/utils.ts");
+      await expect(
+        failingUtils.writeLastUpdateMetadata(
+          "update",
+          repo,
+          "test-model",
+          "repository",
+          "complete",
+          undefined,
+          null,
+        ),
+      ).rejects.toThrow(/ENOSPC/);
+    } finally {
+      vi.doUnmock("node:fs/promises");
+    }
+
+    // The original file survives: the failed write hit only the temp file
+    // and the rename that would have replaced it never ran.
+    await expect(
+      readFile(path.join(repo, "openwiki", ".last-update.json"), "utf8"),
+    ).resolves.toBe(original);
   });
 });
 

@@ -13,13 +13,22 @@ import {
   ANTHROPIC_API_KEY_ENV_KEY,
   ANTHROPIC_BASE_URL_ENV_KEY,
   BASETEN_BASE_URL_ENV_KEY,
+  BOB_BASE_URL_ENV_KEY,
   FIREWORKS_BASE_URL_ENV_KEY,
   NVIDIA_BASE_URL_ENV_KEY,
+  OPENWIKI_BEDROCK_MAX_TOKENS_ENV_KEY,
   OPENAI_COMPATIBLE_BASE_URL_ENV_KEY,
+  OPENAI_COMPATIBLE_AUTH_ENV_KEY,
+  OPENAI_COMPATIBLE_ENTRA_SCOPE_ENV_KEY,
+  OPENAI_COMPATIBLE_REASONING_EFFORT_SUPPORTED_ENV_KEY,
+  OPENAI_COMPATIBLE_STREAMING_ENV_KEY,
+  OPENAI_COMPATIBLE_USE_RESPONSES_API_ENV_KEY,
   OPENAI_API_KEY_ENV_KEY,
   OPENROUTER_API_KEY_ENV_KEY,
+  OPENWIKI_MAX_OUTPUT_TOKENS_ENV_KEY,
   OPENWIKI_MODEL_ID_ENV_KEY,
   OPENWIKI_PROVIDER_ENV_KEY,
+  OPENWIKI_STREAM_IDLE_TIMEOUT_ENV_KEY,
 } from "../../src/config/constants.ts";
 
 // `loadOpenWikiEnv`, `saveOpenWikiEnv`, and `getCredentialDiagnostics` all read
@@ -44,17 +53,31 @@ import {
 
 type EnvModule = typeof import("../../src/config/env.ts");
 
+const BOOLEAN_TRUE_ENV_VALUE = "true";
+const BOOLEAN_FALSE_ENV_VALUE = "false";
+const MALFORMED_BOOLEAN_ENV_VALUE = "tru";
+const INVALID_BOOLEAN_WARNING = "invalid boolean";
+
 const KEYS_UNDER_TEST = [
   ANTHROPIC_API_KEY_ENV_KEY,
   ANTHROPIC_BASE_URL_ENV_KEY,
   BASETEN_BASE_URL_ENV_KEY,
+  BOB_BASE_URL_ENV_KEY,
   FIREWORKS_BASE_URL_ENV_KEY,
   NVIDIA_BASE_URL_ENV_KEY,
   OPENAI_COMPATIBLE_BASE_URL_ENV_KEY,
+  OPENAI_COMPATIBLE_AUTH_ENV_KEY,
+  OPENAI_COMPATIBLE_ENTRA_SCOPE_ENV_KEY,
+  OPENAI_COMPATIBLE_REASONING_EFFORT_SUPPORTED_ENV_KEY,
+  OPENAI_COMPATIBLE_STREAMING_ENV_KEY,
+  OPENAI_COMPATIBLE_USE_RESPONSES_API_ENV_KEY,
   OPENAI_API_KEY_ENV_KEY,
   OPENROUTER_API_KEY_ENV_KEY,
+  OPENWIKI_BEDROCK_MAX_TOKENS_ENV_KEY,
+  OPENWIKI_MAX_OUTPUT_TOKENS_ENV_KEY,
   OPENWIKI_MODEL_ID_ENV_KEY,
   OPENWIKI_PROVIDER_ENV_KEY,
+  OPENWIKI_STREAM_IDLE_TIMEOUT_ENV_KEY,
   // Deprecated / recently un-deprecated OpenAI keys. Cleared in each hook so the
   // developer's ambient shell (which may export OPENAI_BASE_URL) cannot leak
   // into these tests, and a loaded value cannot leak back out to other tests.
@@ -411,6 +434,24 @@ describe("getSavedEnvValue", () => {
 });
 
 describe("getCredentialDiagnostics", () => {
+  test("shows auth mode and scope as readable configuration", async () => {
+    await env.saveOpenWikiEnv({
+      [OPENAI_COMPATIBLE_AUTH_ENV_KEY]: "entra-id",
+      [OPENAI_COMPATIBLE_ENTRA_SCOPE_ENV_KEY]: "api://gateway/.default",
+    });
+
+    const diagnostics = await env.getCredentialDiagnostics();
+    expect(
+      diagnostics.find((entry) => entry.key === OPENAI_COMPATIBLE_AUTH_ENV_KEY)
+        ?.preview,
+    ).toBe('"entra-id"');
+    expect(
+      diagnostics.find(
+        (entry) => entry.key === OPENAI_COMPATIBLE_ENTRA_SCOPE_ENV_KEY,
+      )?.preview,
+    ).toBe('"api://gateway/.default"');
+  });
+
   test("includes the provider and each credential key in display order", async () => {
     const diagnostics = await env.getCredentialDiagnostics();
     const keys = diagnostics.map((entry) => entry.key);
@@ -419,6 +460,7 @@ describe("getCredentialDiagnostics", () => {
     expect(keys).toContain(OPENAI_API_KEY_ENV_KEY);
     expect(keys).toContain(ANTHROPIC_API_KEY_ENV_KEY);
     expect(keys).toContain(BASETEN_BASE_URL_ENV_KEY);
+    expect(keys).toContain(BOB_BASE_URL_ENV_KEY);
     expect(keys).toContain(FIREWORKS_BASE_URL_ENV_KEY);
     expect(keys).toContain(NVIDIA_BASE_URL_ENV_KEY);
     expect(keys).toContain(OPENROUTER_API_KEY_ENV_KEY);
@@ -456,6 +498,7 @@ describe("getCredentialDiagnostics", () => {
     await env.saveOpenWikiEnv({
       [ANTHROPIC_BASE_URL_ENV_KEY]: "https://gateway.example.com/anthropic",
       [BASETEN_BASE_URL_ENV_KEY]: "https://gateway.example.com/baseten/v1",
+      [BOB_BASE_URL_ENV_KEY]: "https://gateway.example.com/bob/v1",
     });
 
     const diagnostics = await env.getCredentialDiagnostics();
@@ -465,6 +508,9 @@ describe("getCredentialDiagnostics", () => {
     const basetenEntry = diagnostics.find(
       (item) => item.key === BASETEN_BASE_URL_ENV_KEY,
     );
+    const bobEntry = diagnostics.find(
+      (item) => item.key === BOB_BASE_URL_ENV_KEY,
+    );
 
     expect(anthropicEntry?.preview).toBe(
       '"https://gateway.example.com/anthropic"',
@@ -472,6 +518,7 @@ describe("getCredentialDiagnostics", () => {
     expect(basetenEntry?.preview).toBe(
       '"https://gateway.example.com/baseten/v1"',
     );
+    expect(bobEntry?.preview).toBe('"https://gateway.example.com/bob/v1"');
   });
 
   test("flags an invalid model ID with a warning", async () => {
@@ -498,6 +545,81 @@ describe("getCredentialDiagnostics", () => {
     expect(entry?.warnings).toContain("invalid provider");
   });
 
+  test("surfaces and validates the output token limit as non-secret", async () => {
+    await env.saveOpenWikiEnv({
+      [OPENWIKI_MAX_OUTPUT_TOKENS_ENV_KEY]: "0",
+    });
+
+    const diagnostics = await env.getCredentialDiagnostics();
+    const entry = diagnostics.find(
+      (item) => item.key === OPENWIKI_MAX_OUTPUT_TOKENS_ENV_KEY,
+    );
+
+    expect(entry?.preview).toBe('"0"');
+    expect(entry?.warnings).toContain("invalid output token limit");
+  });
+
+  test("surfaces and validates the Bedrock output token limit as non-secret", async () => {
+    await env.saveOpenWikiEnv({
+      [OPENWIKI_BEDROCK_MAX_TOKENS_ENV_KEY]: "0",
+    });
+
+    const diagnostics = await env.getCredentialDiagnostics();
+    const entry = diagnostics.find(
+      (item) => item.key === OPENWIKI_BEDROCK_MAX_TOKENS_ENV_KEY,
+    );
+
+    expect(entry?.preview).toBe('"0"');
+    expect(entry?.warnings).toContain("invalid output token limit");
+  });
+
+  test("surfaces and validates the stream idle timeout as non-secret", async () => {
+    await env.saveOpenWikiEnv({
+      [OPENWIKI_PROVIDER_ENV_KEY]: "bedrock",
+      [OPENWIKI_STREAM_IDLE_TIMEOUT_ENV_KEY]: "-1",
+    });
+
+    const diagnostics = await env.getCredentialDiagnostics();
+    const entry = diagnostics.find(
+      (item) => item.key === OPENWIKI_STREAM_IDLE_TIMEOUT_ENV_KEY,
+    );
+
+    expect(entry?.preview).toBe('"-1"');
+    expect(entry?.warnings).toContain("invalid stream idle timeout");
+  });
+
+  test("accepts zero as a stream idle timeout that disables the watchdog", async () => {
+    await env.saveOpenWikiEnv({
+      [OPENWIKI_PROVIDER_ENV_KEY]: "bedrock",
+      [OPENWIKI_STREAM_IDLE_TIMEOUT_ENV_KEY]: "0",
+    });
+
+    const diagnostics = await env.getCredentialDiagnostics();
+    const entry = diagnostics.find(
+      (item) => item.key === OPENWIKI_STREAM_IDLE_TIMEOUT_ENV_KEY,
+    );
+
+    expect(entry?.preview).toBe('"0"');
+    expect(entry?.warnings).toContain(
+      "stream watchdog disabled; stalled streams may hang indefinitely",
+    );
+  });
+
+  test("does not warn about an inactive Bedrock stream timeout", async () => {
+    await env.saveOpenWikiEnv({
+      [OPENWIKI_PROVIDER_ENV_KEY]: "openai",
+      [OPENWIKI_STREAM_IDLE_TIMEOUT_ENV_KEY]: "0",
+    });
+
+    const diagnostics = await env.getCredentialDiagnostics();
+    const entry = diagnostics.find(
+      (item) => item.key === OPENWIKI_STREAM_IDLE_TIMEOUT_ENV_KEY,
+    );
+
+    expect(entry?.preview).toBe('"0"');
+    expect(entry?.warnings).toEqual([]);
+  });
+
   test("flags an OpenAI-compatible chat completions endpoint as a base URL warning", async () => {
     await env.saveOpenWikiEnv({
       [OPENAI_COMPATIBLE_BASE_URL_ENV_KEY]:
@@ -512,6 +634,137 @@ describe("getCredentialDiagnostics", () => {
     expect(entry?.warnings).toContain(
       "use API root URL, not /chat/completions endpoint",
     );
+  });
+
+  test("validates the Bob base URL as a non-secret setting", async () => {
+    await env.saveOpenWikiEnv({ [BOB_BASE_URL_ENV_KEY]: "not-a-url" });
+
+    const diagnostics = await env.getCredentialDiagnostics();
+    const entry = diagnostics.find((item) => item.key === BOB_BASE_URL_ENV_KEY);
+
+    expect(entry?.preview).toBe('"not-a-url"');
+    expect(entry?.warnings).toContain("invalid base URL");
+  });
+
+  test("surfaces and validates the OpenAI-compatible Responses API opt-in", async () => {
+    await env.saveOpenWikiEnv({
+      [OPENAI_COMPATIBLE_USE_RESPONSES_API_ENV_KEY]: BOOLEAN_TRUE_ENV_VALUE,
+    });
+
+    let diagnostics = await env.getCredentialDiagnostics();
+    let entry = diagnostics.find(
+      (item) => item.key === OPENAI_COMPATIBLE_USE_RESPONSES_API_ENV_KEY,
+    );
+
+    expect(entry?.preview).toBe(JSON.stringify(BOOLEAN_TRUE_ENV_VALUE));
+    expect(entry?.warnings).toEqual([]);
+
+    await env.saveOpenWikiEnv({
+      [OPENAI_COMPATIBLE_USE_RESPONSES_API_ENV_KEY]: BOOLEAN_FALSE_ENV_VALUE,
+    });
+
+    diagnostics = await env.getCredentialDiagnostics();
+    entry = diagnostics.find(
+      (item) => item.key === OPENAI_COMPATIBLE_USE_RESPONSES_API_ENV_KEY,
+    );
+
+    expect(entry?.preview).toBe(JSON.stringify(BOOLEAN_FALSE_ENV_VALUE));
+    expect(entry?.warnings).toEqual([]);
+
+    await env.saveOpenWikiEnv({
+      [OPENAI_COMPATIBLE_USE_RESPONSES_API_ENV_KEY]:
+        MALFORMED_BOOLEAN_ENV_VALUE,
+    });
+
+    diagnostics = await env.getCredentialDiagnostics();
+    entry = diagnostics.find(
+      (item) => item.key === OPENAI_COMPATIBLE_USE_RESPONSES_API_ENV_KEY,
+    );
+
+    expect(entry?.preview).toBe(JSON.stringify(MALFORMED_BOOLEAN_ENV_VALUE));
+    expect(entry?.warnings).toContain(INVALID_BOOLEAN_WARNING);
+  });
+
+  test("surfaces and validates the OpenAI-compatible reasoning effort opt-in", async () => {
+    await env.saveOpenWikiEnv({
+      [OPENAI_COMPATIBLE_REASONING_EFFORT_SUPPORTED_ENV_KEY]:
+        BOOLEAN_TRUE_ENV_VALUE,
+    });
+
+    let diagnostics = await env.getCredentialDiagnostics();
+    let entry = diagnostics.find(
+      (item) =>
+        item.key === OPENAI_COMPATIBLE_REASONING_EFFORT_SUPPORTED_ENV_KEY,
+    );
+
+    expect(entry?.preview).toBe(JSON.stringify(BOOLEAN_TRUE_ENV_VALUE));
+    expect(entry?.warnings).toEqual([]);
+
+    await env.saveOpenWikiEnv({
+      [OPENAI_COMPATIBLE_REASONING_EFFORT_SUPPORTED_ENV_KEY]:
+        BOOLEAN_FALSE_ENV_VALUE,
+    });
+
+    diagnostics = await env.getCredentialDiagnostics();
+    entry = diagnostics.find(
+      (item) =>
+        item.key === OPENAI_COMPATIBLE_REASONING_EFFORT_SUPPORTED_ENV_KEY,
+    );
+
+    expect(entry?.preview).toBe(JSON.stringify(BOOLEAN_FALSE_ENV_VALUE));
+    expect(entry?.warnings).toEqual([]);
+
+    await env.saveOpenWikiEnv({
+      [OPENAI_COMPATIBLE_REASONING_EFFORT_SUPPORTED_ENV_KEY]:
+        MALFORMED_BOOLEAN_ENV_VALUE,
+    });
+
+    diagnostics = await env.getCredentialDiagnostics();
+    entry = diagnostics.find(
+      (item) =>
+        item.key === OPENAI_COMPATIBLE_REASONING_EFFORT_SUPPORTED_ENV_KEY,
+    );
+
+    expect(entry?.preview).toBe(JSON.stringify(MALFORMED_BOOLEAN_ENV_VALUE));
+    expect(entry?.warnings).toContain(INVALID_BOOLEAN_WARNING);
+  });
+
+  test("surfaces and validates the OpenAI-compatible streaming opt-in", async () => {
+    await env.saveOpenWikiEnv({
+      [OPENAI_COMPATIBLE_STREAMING_ENV_KEY]: BOOLEAN_TRUE_ENV_VALUE,
+    });
+
+    let diagnostics = await env.getCredentialDiagnostics();
+    let entry = diagnostics.find(
+      (item) => item.key === OPENAI_COMPATIBLE_STREAMING_ENV_KEY,
+    );
+
+    expect(entry?.preview).toBe(JSON.stringify(BOOLEAN_TRUE_ENV_VALUE));
+    expect(entry?.warnings).toEqual([]);
+
+    await env.saveOpenWikiEnv({
+      [OPENAI_COMPATIBLE_STREAMING_ENV_KEY]: BOOLEAN_FALSE_ENV_VALUE,
+    });
+
+    diagnostics = await env.getCredentialDiagnostics();
+    entry = diagnostics.find(
+      (item) => item.key === OPENAI_COMPATIBLE_STREAMING_ENV_KEY,
+    );
+
+    expect(entry?.preview).toBe(JSON.stringify(BOOLEAN_FALSE_ENV_VALUE));
+    expect(entry?.warnings).toEqual([]);
+
+    await env.saveOpenWikiEnv({
+      [OPENAI_COMPATIBLE_STREAMING_ENV_KEY]: MALFORMED_BOOLEAN_ENV_VALUE,
+    });
+
+    diagnostics = await env.getCredentialDiagnostics();
+    entry = diagnostics.find(
+      (item) => item.key === OPENAI_COMPATIBLE_STREAMING_ENV_KEY,
+    );
+
+    expect(entry?.preview).toBe(JSON.stringify(MALFORMED_BOOLEAN_ENV_VALUE));
+    expect(entry?.warnings).toContain(INVALID_BOOLEAN_WARNING);
   });
 
   test("prefers process.env over the file when both are set", async () => {

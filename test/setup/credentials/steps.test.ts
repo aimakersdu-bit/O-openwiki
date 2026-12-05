@@ -34,6 +34,8 @@ import {
   getNextStepAfterSecretKey,
   getRunModeName,
   getRunModeSelectionIndex,
+  getReasoningEffortSelectionIndex,
+  getReasoningEffortSelectionOptions,
   getSourceOption,
   getWizardManagedEnvKeys,
   hasValidStoredToken,
@@ -97,6 +99,7 @@ const SPINE_BY_PROVIDER: Record<string, string[]> = {
   openrouter: ["provider", "api-key", "model", "langsmith"],
   "openai-compatible": [
     "provider",
+    "auth-mode",
     "api-key",
     "base-url",
     "model",
@@ -107,12 +110,16 @@ const SPINE_BY_PROVIDER: Record<string, string[]> = {
   baseten: ["provider", "api-key", "model", "langsmith"],
   nebius: ["provider", "api-key", "model", "langsmith"],
   nvidia: ["provider", "api-key", "model", "langsmith"],
+  mistral: ["provider", "api-key", "model", "langsmith"],
 };
 
 /** Every environment key any test in this file reads or writes. */
 const MANAGED_KEYS = [
   "OPENWIKI_PROVIDER",
   "OPENWIKI_MODEL_ID",
+  "OPENWIKI_REASONING_EFFORT",
+  "OPENAI_COMPATIBLE_AUTH",
+  "OPENAI_COMPATIBLE_ENTRA_SCOPE",
   "LANGSMITH_API_KEY",
   "LANGCHAIN_TRACING_V2",
   "OPENAI_CHATGPT_ACCESS_TOKEN",
@@ -163,6 +170,58 @@ afterEach(() => {
 });
 
 describe("orderedSetupSteps", () => {
+  test("selects the Entra path even when the shell still uses API-key mode", () => {
+    set("OPENAI_COMPATIBLE_AUTH", "api-key");
+    const steps = orderedSetupSteps(
+      "openai-compatible",
+      "code",
+      false,
+      "entra-id",
+    );
+
+    expect(steps).toEqual([
+      "provider",
+      "auth-mode",
+      "base-url",
+      "entra-scope",
+      "model",
+      "langsmith",
+      "code-repo-confirm",
+    ]);
+    expect(
+      nextSetupStep(
+        "auth-mode",
+        "openai-compatible",
+        "code",
+        false,
+        "entra-id",
+      ),
+    ).toBe("base-url");
+    expect(
+      nextSetupStep("base-url", "openai-compatible", "code", false, "entra-id"),
+    ).toBe("entra-scope");
+  });
+
+  test("selects the API-key path even when the shell still uses Entra", () => {
+    set("OPENAI_COMPATIBLE_AUTH", "entra-id");
+    const steps = orderedSetupSteps(
+      "openai-compatible",
+      "code",
+      false,
+      "api-key",
+    );
+
+    expect(steps).toContain("api-key");
+    expect(steps).not.toContain("entra-scope");
+    expect(
+      nextSetupStep("auth-mode", "openai-compatible", "code", false, "api-key"),
+    ).toBe("api-key");
+    expect(isCredentialConfigured("openai-compatible", "api-key")).toBe(false);
+    expect(needsCredentialStep("openai-compatible", "api-key")).toBe(true);
+    set("OPENAI_COMPATIBLE_API_KEY", "test-key");
+    expect(isCredentialConfigured("openai-compatible", "api-key")).toBe(true);
+  });
+
   for (const [provider, spine] of Object.entries(SPINE_BY_PROVIDER)) {
     test(`walks ${provider} in the expected order`, () => {
       expect(orderedSetupSteps(provider as never, "personal", false)).toEqual(
@@ -190,6 +249,33 @@ describe("orderedSetupSteps", () => {
     // not also be appended by the later project-key branch.
     const steps = orderedSetupSteps("gemini-enterprise", "personal", false);
     expect(steps.filter((step) => step === "gcp-project")).toHaveLength(1);
+  });
+});
+
+describe("reasoning effort selection", () => {
+  test("offers provider default plus the selected model's supported values", () => {
+    expect(
+      getReasoningEffortSelectionOptions("openai", "gpt-5.6-luna"),
+    ).toEqual([
+      { label: "Provider default", value: "" },
+      { label: "none", value: "none" },
+      { label: "low", value: "low" },
+      { label: "medium", value: "medium" },
+      { label: "high", value: "high" },
+      { label: "xhigh", value: "xhigh" },
+      { label: "max", value: "max" },
+    ]);
+  });
+
+  test("returns no options for unsupported models and falls back to default", () => {
+    expect(getReasoningEffortSelectionOptions("openai", "gpt-5.5")).toEqual([]);
+    expect(
+      getReasoningEffortSelectionIndex(
+        "nvidia",
+        "nvidia/nemotron-3-super-120b-a12b",
+        "max",
+      ),
+    ).toBe(0);
   });
 });
 
@@ -224,6 +310,14 @@ describe("nextSetupStep", () => {
 });
 
 describe("getWizardManagedEnvKeys", () => {
+  test("includes OpenAI-compatible auth mode and scope in shell override warnings", () => {
+    const keys = getWizardManagedEnvKeys("openai-compatible");
+
+    expect(keys).toContain("OPENAI_COMPATIBLE_AUTH");
+    expect(keys).toContain("OPENAI_COMPATIBLE_ENTRA_SCOPE");
+    expect(keys).toContain("OPENAI_COMPATIBLE_BASE_URL");
+  });
+
   test("lists an api-key provider's managed keys with no undefined entries", () => {
     const keys = getWizardManagedEnvKeys("openai");
 
