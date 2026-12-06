@@ -22,10 +22,26 @@ import (
 )
 
 type Server struct {
-	cfg       *config.Config
-	database  *db.DB
-	qaManager *qa.Manager
-	sessions  *SessionManager
+	cfg             *config.Config
+	database        *db.DB
+	qaManager       *qa.Manager
+	sessions        *SessionManager
+	globalStaticDir string
+}
+
+// SetGlobalStaticDir overrides the local global-static knowledge directory used by MCP tools.
+func (s *Server) SetGlobalStaticDir(dir string) {
+	s.globalStaticDir = strings.TrimSpace(dir)
+}
+
+func (s *Server) resolveGlobalStaticDir() string {
+	if strings.TrimSpace(s.globalStaticDir) != "" {
+		return s.globalStaticDir
+	}
+	if s.cfg != nil && strings.TrimSpace(s.cfg.StaticOutputDir) != "" {
+		return filepath.Join(filepath.Dir(s.cfg.StaticOutputDir), "knowledge-repos", "global-static")
+	}
+	return ""
 }
 
 func NewServer(cfg *config.Config, database *db.DB, qaMgr *qa.Manager) *Server {
@@ -236,6 +252,19 @@ func firstStringArg(args map[string]any, keys ...string) string {
 	return ""
 }
 
+const conflictArbitrationRule = "Note: Static organizational docs under openwiki/knowledge/ (static_approved) represent authoritative policy/guardrails, while dynamic docs reflect current code implementation. If any conflict exists, explicitly state both the policy requirement and the code discrepancy."
+
+func prependConflictArbitrationRule(question string) string {
+	q := strings.TrimSpace(question)
+	if q == "" {
+		return conflictArbitrationRule
+	}
+	if strings.Contains(q, conflictArbitrationRule) {
+		return q
+	}
+	return conflictArbitrationRule + "\n\n" + q
+}
+
 func (s *Server) handleAskRepository(ctx context.Context, session *ClientSession, args map[string]any, meta *RequestMeta, onStreamToken func(token string)) (*CallToolResult, error) {
 	repoName := firstStringArg(args, "repo_name", "key", "id")
 	userID := firstStringArg(args, "user_id")
@@ -251,6 +280,7 @@ func (s *Server) handleAskRepository(ctx context.Context, session *ClientSession
 	if question == "" {
 		return mcpErrorResult("question cannot be empty."), nil
 	}
+	qaPrompt := prependConflictArbitrationRule(question)
 
 	targetRepo, err := s.database.GetRepoByNameOrID(repoName)
 	if err != nil {
@@ -258,7 +288,7 @@ func (s *Server) handleAskRepository(ctx context.Context, session *ClientSession
 	}
 	if targetRepo != nil {
 		return s.streamQAWithProgress(ctx, session, sessionID, meta, onStreamToken, func(resolvedSessID string, writer *MCPStreamWriter) error {
-			return s.qaManager.StreamChat(ctx, targetRepo, userID, resolvedSessID, question, writer)
+			return s.qaManager.StreamChat(ctx, targetRepo, userID, resolvedSessID, qaPrompt, writer)
 		})
 	}
 
@@ -272,7 +302,7 @@ func (s *Server) handleAskRepository(ctx context.Context, session *ClientSession
 			return mcpErrorResult(fmt.Sprintf("forbidden: not authorized for project '%s'", targetProj.ID)), nil
 		}
 		return s.streamQAWithProgress(ctx, session, sessionID, meta, onStreamToken, func(resolvedSessID string, writer *MCPStreamWriter) error {
-			return s.qaManager.StreamProjectChat(ctx, targetProj, userID, resolvedSessID, question, writer)
+			return s.qaManager.StreamProjectChat(ctx, targetProj, userID, resolvedSessID, qaPrompt, writer)
 		})
 	}
 
@@ -294,6 +324,7 @@ func (s *Server) handleAskProject(ctx context.Context, session *ClientSession, a
 	if question == "" {
 		return mcpErrorResult("question cannot be empty."), nil
 	}
+	qaPrompt := prependConflictArbitrationRule(question)
 
 	targetProj, err := s.database.GetProjectByNameOrID(projKey)
 	if err != nil {
@@ -307,7 +338,7 @@ func (s *Server) handleAskProject(ctx context.Context, session *ClientSession, a
 	}
 
 	return s.streamQAWithProgress(ctx, session, sessionID, meta, onStreamToken, func(resolvedSessID string, writer *MCPStreamWriter) error {
-		return s.qaManager.StreamProjectChat(ctx, targetProj, userID, resolvedSessID, question, writer)
+		return s.qaManager.StreamProjectChat(ctx, targetProj, userID, resolvedSessID, qaPrompt, writer)
 	})
 }
 
@@ -384,8 +415,10 @@ func (s *Server) handleSearchProjectWikis(ctx context.Context, args map[string]a
 	if err != nil {
 		return mcpErrorResult(err.Error()), nil
 	}
+	docStatusMap := s.buildStaticDocStatusMap("project", proj.ID)
+	enriched := s.enrichSearchProjectPayload(raw, query, limit, docStatusMap)
 	return &CallToolResult{
-		Content: []ContentItem{{Type: "text", Text: string(raw)}},
+		Content: []ContentItem{{Type: "text", Text: string(enriched)}},
 	}, nil
 }
 
@@ -782,38 +815,111 @@ func (s *Server) handleListProjects(ctx context.Context) (*CallToolResult, error
 }
 
 type RepoDocSummary struct {
-	Path      string `json:"path"`
-	Title     string `json:"title"`
-	Type      string `json:"type"` // "custom_knowledge" or "architecture_wiki"
-	SizeBytes int64  `json:"size_bytes"`
-	UpdatedAt string `json:"updated_at,omitempty"`
+	Path          string `json:"path"`
+	Title         string `json:"title"`
+	Type          string `json:"type"` // "custom_knowledge" or "architecture_wiki"
+	KnowledgeTier string `json:"knowledge_tier"`
+	Scope         string `json:"scope,omitempty"`
+	SizeBytes     int64  `json:"size_bytes"`
+	UpdatedAt     string `json:"updated_at,omitempty"`
 }
 
-func (s *Server) handleListRepositoryDocs(ctx context.Context, args map[string]any) (*CallToolResult, error) {
-	repoName := firstStringArg(args, "repo_name", "key", "id")
-	if repoName == "" {
-		return mcpErrorResult("repo_name is required."), nil
-	}
-	category := strings.ToLower(firstStringArg(args, "category"))
+func classifyDocKnowledgeTier(relPath string, docStatusMap map[string]string) string {
+	norm := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(relPath)), "/")
+	norm = strings.TrimPrefix(norm, "openwiki/")
 
-	targetRepo, err := s.database.GetRepoByNameOrID(repoName)
+	isStaticPath := strings.HasPrefix(norm, "knowledge/") ||
+		strings.Contains(norm, "/knowledge/") ||
+		strings.HasPrefix(norm, "org-static/") ||
+		strings.HasPrefix(norm, "global-static/")
+	if !isStaticPath {
+		return "dynamic_auto"
+	}
+
+	candidates := []string{
+		norm,
+		strings.TrimPrefix(norm, "knowledge/"),
+		strings.TrimPrefix(norm, "knowledge/org-static/"),
+		strings.TrimPrefix(norm, "org-static/"),
+		strings.TrimPrefix(norm, "global-static/"),
+	}
+	for _, key := range candidates {
+		if key == "" {
+			continue
+		}
+		if status, ok := docStatusMap[key]; ok {
+			switch strings.TrimSpace(strings.ToLower(status)) {
+			case "needs_review":
+				return "static_needs_review"
+			case "stale":
+				return "static_stale"
+			case "approved", "":
+				return "static_approved"
+			default:
+				return "static_approved"
+			}
+		}
+	}
+	return "static_approved"
+}
+
+func (s *Server) buildStaticDocStatusMap(scopeType, scopeID string) map[string]string {
+	if s.database == nil {
+		return nil
+	}
+	out := make(map[string]string)
+	if docs, err := s.database.ListStaticKnowledgeDocs(scopeType, scopeID, ""); err == nil {
+		for _, d := range docs {
+			rel := filepath.ToSlash(strings.TrimSpace(d.RelPath))
+			if rel != "" {
+				out[rel] = d.Status
+				out["knowledge/"+rel] = d.Status
+				out["knowledge/org-static/"+rel] = d.Status
+			}
+		}
+	}
+	if scopeType != "global" {
+		if globalDocs, err := s.database.ListStaticKnowledgeDocs("global", "", ""); err == nil {
+			for _, d := range globalDocs {
+				rel := filepath.ToSlash(strings.TrimSpace(d.RelPath))
+				if rel != "" {
+					out["global-static/"+rel] = d.Status
+					if _, exists := out[rel]; !exists {
+						out[rel] = d.Status
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
+func extractMarkdownTitle(path, fallback string) string {
+	title := fallback
+	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("database query failed: %w", err)
+		return title
 	}
-	if targetRepo == nil {
-		return mcpErrorResult(fmt.Sprintf("repository '%s' not found.", repoName)), nil
+	for _, l := range strings.Split(string(data), "\n") {
+		l = strings.TrimSpace(l)
+		if strings.HasPrefix(l, "title:") {
+			t := strings.TrimSpace(strings.TrimPrefix(l, "title:"))
+			t = strings.Trim(t, `"'`)
+			if t != "" {
+				return t
+			}
+		}
+		if strings.HasPrefix(l, "# ") {
+			t := strings.TrimSpace(strings.TrimPrefix(l, "# "))
+			if t != "" {
+				return t
+			}
+		}
 	}
+	return title
+}
 
-	wikiDir := targetRepo.WikiDir
-	if wikiDir == "" {
-		wikiDir = filepath.Join(targetRepo.LocalPath, "openwiki")
-	}
-
-	info, err := os.Stat(wikiDir)
-	if err != nil || !info.IsDir() {
-		return mcpErrorResult(fmt.Sprintf("wiki directory for repository '%s' not found or not built yet.", repoName)), nil
-	}
-
+func (s *Server) collectRepoDocs(wikiDir, category string, docStatusMap map[string]string) []RepoDocSummary {
 	docs := make([]RepoDocSummary, 0)
 	_ = filepath.Walk(wikiDir, func(path string, fi os.FileInfo, err error) error {
 		if err != nil || fi.IsDir() {
@@ -842,33 +948,180 @@ func (s *Server) handleListRepositoryDocs(ctx context.Context, args map[string]a
 			docType = "custom_knowledge"
 		}
 
-		// Quick title extraction
-		title := strings.TrimSuffix(fi.Name(), ".md")
-		if data, err := os.ReadFile(path); err == nil {
-			lines := strings.Split(string(data), "\n")
-			for _, l := range lines {
-				l = strings.TrimSpace(l)
-				if strings.HasPrefix(l, "title:") {
-					title = strings.TrimSpace(strings.TrimPrefix(l, "title:"))
-					title = strings.Trim(title, `"'`)
-					break
-				}
-				if strings.HasPrefix(l, "# ") {
-					title = strings.TrimSpace(strings.TrimPrefix(l, "# "))
-					break
-				}
-			}
-		}
-
 		docs = append(docs, RepoDocSummary{
-			Path:      rel,
-			Title:     title,
-			Type:      docType,
-			SizeBytes: fi.Size(),
-			UpdatedAt: fi.ModTime().Format(time.RFC3339),
+			Path:          rel,
+			Title:         extractMarkdownTitle(path, strings.TrimSuffix(fi.Name(), ".md")),
+			Type:          docType,
+			KnowledgeTier: classifyDocKnowledgeTier(rel, docStatusMap),
+			SizeBytes:     fi.Size(),
+			UpdatedAt:     fi.ModTime().Format(time.RFC3339),
 		})
 		return nil
 	})
+
+	if category == "" || category == "all" || category == "knowledge" {
+		globalDir := s.resolveGlobalStaticDir()
+		if globalDir != "" {
+			if info, err := os.Stat(globalDir); err == nil && info.IsDir() {
+				_ = filepath.Walk(globalDir, func(path string, fi os.FileInfo, err error) error {
+					if err != nil || fi.IsDir() {
+						return nil
+					}
+					if !strings.HasSuffix(strings.ToLower(fi.Name()), ".md") {
+						return nil
+					}
+					rel, err := filepath.Rel(globalDir, path)
+					if err != nil {
+						return nil
+					}
+					rel = filepath.ToSlash(rel)
+					fullRel := "global-static/" + rel
+					docs = append(docs, RepoDocSummary{
+						Path:          fullRel,
+						Title:         extractMarkdownTitle(path, strings.TrimSuffix(fi.Name(), ".md")),
+						Type:          "custom_knowledge",
+						KnowledgeTier: classifyDocKnowledgeTier(fullRel, docStatusMap),
+						Scope:         "global",
+						SizeBytes:     fi.Size(),
+						UpdatedAt:     fi.ModTime().Format(time.RFC3339),
+					})
+					return nil
+				})
+			}
+		}
+	}
+
+	return docs
+}
+
+func (s *Server) enrichSearchProjectPayload(raw json.RawMessage, query string, limit int, docStatusMap map[string]string) json.RawMessage {
+	var payload map[string]any
+	if err := json.Unmarshal(raw, &payload); err != nil || payload == nil {
+		payload = map[string]any{"results": []any{}}
+	}
+
+	rawResults, _ := payload["results"].([]any)
+	enriched := make([]any, 0, len(rawResults))
+	for _, entry := range rawResults {
+		item, ok := entry.(map[string]any)
+		if !ok {
+			enriched = append(enriched, entry)
+			continue
+		}
+		docPath := ""
+		if refs, ok := item["ref"].([]any); ok && len(refs) > 0 {
+			if first, ok := refs[0].(string); ok {
+				docPath = first
+			}
+		} else if refStr, ok := item["ref"].(string); ok {
+			docPath = refStr
+		} else if pageStr, ok := item["page"].(string); ok {
+			docPath = pageStr
+		}
+		item["knowledge_tier"] = classifyDocKnowledgeTier(docPath, docStatusMap)
+		enriched = append(enriched, item)
+	}
+
+	globalHits := searchGlobalStaticDir(s.resolveGlobalStaticDir(), query, limit, docStatusMap)
+	for _, hit := range globalHits {
+		enriched = append(enriched, hit)
+	}
+	payload["results"] = enriched
+
+	out, err := json.Marshal(payload)
+	if err != nil {
+		return raw
+	}
+	return out
+}
+
+func searchGlobalStaticDir(globalDir, query string, limit int, docStatusMap map[string]string) []map[string]any {
+	if strings.TrimSpace(globalDir) == "" || strings.TrimSpace(query) == "" {
+		return nil
+	}
+	info, err := os.Stat(globalDir)
+	if err != nil || !info.IsDir() {
+		return nil
+	}
+	if limit <= 0 {
+		limit = 8
+	}
+	qLower := strings.ToLower(strings.TrimSpace(query))
+	var hits []map[string]any
+	_ = filepath.Walk(globalDir, func(path string, fi os.FileInfo, err error) error {
+		if err != nil || fi.IsDir() || len(hits) >= limit {
+			return nil
+		}
+		if !strings.HasSuffix(strings.ToLower(fi.Name()), ".md") {
+			return nil
+		}
+		data, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return nil
+		}
+		text := string(data)
+		rel, relErr := filepath.Rel(globalDir, path)
+		if relErr != nil {
+			return nil
+		}
+		rel = filepath.ToSlash(rel)
+		if !strings.Contains(strings.ToLower(text), qLower) && !strings.Contains(strings.ToLower(rel), qLower) {
+			return nil
+		}
+		snippet := strings.TrimSpace(text)
+		if idx := strings.Index(strings.ToLower(text), qLower); idx >= 0 {
+			start := idx - 60
+			if start < 0 {
+				start = 0
+			}
+			end := idx + len(qLower) + 140
+			if end > len(text) {
+				end = len(text)
+			}
+			snippet = strings.TrimSpace(text[start:end])
+		} else if len(snippet) > 200 {
+			snippet = snippet[:200]
+		}
+		fullRel := "global-static/" + rel
+		hits = append(hits, map[string]any{
+			"ref":            []string{fullRel},
+			"title":          extractMarkdownTitle(path, strings.TrimSuffix(fi.Name(), ".md")),
+			"content":        snippet,
+			"scope":          "global",
+			"knowledge_tier": classifyDocKnowledgeTier(fullRel, docStatusMap),
+		})
+		return nil
+	})
+	return hits
+}
+
+func (s *Server) handleListRepositoryDocs(ctx context.Context, args map[string]any) (*CallToolResult, error) {
+	repoName := firstStringArg(args, "repo_name", "key", "id")
+	if repoName == "" {
+		return mcpErrorResult("repo_name is required."), nil
+	}
+	category := strings.ToLower(firstStringArg(args, "category"))
+
+	targetRepo, err := s.database.GetRepoByNameOrID(repoName)
+	if err != nil {
+		return nil, fmt.Errorf("database query failed: %w", err)
+	}
+	if targetRepo == nil {
+		return mcpErrorResult(fmt.Sprintf("repository '%s' not found.", repoName)), nil
+	}
+
+	wikiDir := targetRepo.WikiDir
+	if wikiDir == "" {
+		wikiDir = filepath.Join(targetRepo.LocalPath, "openwiki")
+	}
+
+	info, err := os.Stat(wikiDir)
+	if err != nil || !info.IsDir() {
+		return mcpErrorResult(fmt.Sprintf("wiki directory for repository '%s' not found or not built yet.", repoName)), nil
+	}
+
+	docStatusMap := s.buildStaticDocStatusMap("repo", targetRepo.ID)
+	docs := s.collectRepoDocs(wikiDir, category, docStatusMap)
 
 	data, err := json.MarshalIndent(docs, "", "  ")
 	if err != nil {

@@ -816,3 +816,163 @@ func TestIsProjectWikiReady_SkippedIsReady(t *testing.T) {
 		t.Errorf("expected taskStatus=completed, got %s", taskStatus)
 	}
 }
+
+func TestListRepositoryDocs_IncludesKnowledgeTier(t *testing.T) {
+	tmpRepoDir := t.TempDir()
+	wikiDir := filepath.Join(tmpRepoDir, "openwiki")
+	if err := os.MkdirAll(filepath.Join(wikiDir, "knowledge", "org-static"), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(wikiDir, "overview.md"), []byte("# Overview\nDynamic architecture doc"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wikiDir, "knowledge", "org-static", "rules.md"), []byte("# Org Rules\nStatic guardrail doc"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify knowledge_tier classification on RepoDocSummary via server helper (works with or without MySQL).
+	s := NewServer(config.DefaultConfig(), nil, nil)
+	docs := s.collectRepoDocs(wikiDir, "all", nil)
+
+	tiersByPath := make(map[string]string, len(docs))
+	for _, d := range docs {
+		tiersByPath[d.Path] = d.KnowledgeTier
+	}
+	if got := tiersByPath["overview.md"]; got != "dynamic_auto" {
+		t.Fatalf("expected overview.md knowledge_tier=dynamic_auto, got %q (docs=%+v)", got, docs)
+	}
+	if got := tiersByPath["knowledge/org-static/rules.md"]; got != "static_approved" {
+		t.Fatalf("expected knowledge/org-static/rules.md knowledge_tier=static_approved, got %q (docs=%+v)", got, docs)
+	}
+
+	// When TEST_MYSQL_DSN is configured, also exercise the full MCP JSON-RPC list_repository_docs path.
+	if os.Getenv("TEST_MYSQL_DSN") != "" {
+		server, cleanup := setupTestServer(t)
+		defer cleanup()
+
+		repo := &db.Repo{
+			ID:        "repo-knowledge-tier",
+			Name:      "repo-knowledge-tier",
+			LocalPath: tmpRepoDir,
+			Status:    "active",
+		}
+		if err := server.database.CreateRepo(repo); err != nil {
+			t.Fatalf("create repo failed: %v", err)
+		}
+
+		listReq, _ := json.Marshal(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      101,
+			"method":  "tools/call",
+			"params": map[string]any{
+				"name": "list_repository_docs",
+				"arguments": map[string]any{
+					"repo_name": "repo-knowledge-tier",
+				},
+			},
+		})
+		resp, err := server.ProcessJSONRPC(context.Background(), nil, listReq)
+		if err != nil || resp.Error != nil {
+			t.Fatalf("list_repository_docs failed: %v %v", err, resp)
+		}
+		res := resp.Result.(*CallToolResult)
+		if res.IsError {
+			t.Fatalf("list_repository_docs returned error: %s", res.Content[0].Text)
+		}
+		var parsed []RepoDocSummary
+		if err := json.Unmarshal([]byte(res.Content[0].Text), &parsed); err != nil {
+			t.Fatalf("unmarshal list_repository_docs result failed: %v", err)
+		}
+		mcpTiers := make(map[string]string, len(parsed))
+		for _, d := range parsed {
+			mcpTiers[d.Path] = d.KnowledgeTier
+		}
+		if mcpTiers["overview.md"] != "dynamic_auto" {
+			t.Fatalf("MCP overview.md knowledge_tier=%q, want dynamic_auto", mcpTiers["overview.md"])
+		}
+		if mcpTiers["knowledge/org-static/rules.md"] != "static_approved" {
+			t.Fatalf("MCP knowledge/org-static/rules.md knowledge_tier=%q, want static_approved", mcpTiers["knowledge/org-static/rules.md"])
+		}
+	}
+}
+
+func TestKnowledgeTierGlobalStaticAndArbitration(t *testing.T) {
+	// 1. classifyDocKnowledgeTier status mapping
+	statusMap := map[string]string{
+		"org-static/pending.md": "needs_review",
+		"org-static/old.md":     "stale",
+		"org-static/ok.md":      "approved",
+	}
+	if got := classifyDocKnowledgeTier("overview.md", statusMap); got != "dynamic_auto" {
+		t.Fatalf("expected dynamic_auto, got %q", got)
+	}
+	if got := classifyDocKnowledgeTier("knowledge/org-static/pending.md", statusMap); got != "static_needs_review" {
+		t.Fatalf("expected static_needs_review, got %q", got)
+	}
+	if got := classifyDocKnowledgeTier("knowledge/org-static/old.md", statusMap); got != "static_stale" {
+		t.Fatalf("expected static_stale, got %q", got)
+	}
+	if got := classifyDocKnowledgeTier("knowledge/org-static/ok.md", statusMap); got != "static_approved" {
+		t.Fatalf("expected static_approved, got %q", got)
+	}
+
+	// 2. Global static dir inclusion in collectRepoDocs & enrichSearchProjectPayload
+	tmpRoot := t.TempDir()
+	wikiDir := filepath.Join(tmpRoot, "repo", "openwiki")
+	globalDir := filepath.Join(tmpRoot, "global-static")
+	_ = os.MkdirAll(wikiDir, 0755)
+	_ = os.MkdirAll(filepath.Join(globalDir, "standards"), 0755)
+	_ = os.WriteFile(filepath.Join(wikiDir, "arch.md"), []byte("# Arch"), 0644)
+	_ = os.WriteFile(filepath.Join(globalDir, "standards", "security.md"), []byte("# Security Standard\nTLS 1.3 required"), 0644)
+
+	s := NewServer(config.DefaultConfig(), nil, nil)
+	s.SetGlobalStaticDir(globalDir)
+
+	allDocs := s.collectRepoDocs(wikiDir, "all", nil)
+	if len(allDocs) != 2 {
+		t.Fatalf("expected 2 docs (1 repo + 1 global), got %d: %+v", len(allDocs), allDocs)
+	}
+	var foundGlobal bool
+	for _, d := range allDocs {
+		if d.Path == "global-static/standards/security.md" {
+			foundGlobal = true
+			if d.Scope != "global" || d.KnowledgeTier != "static_approved" {
+				t.Fatalf("unexpected global doc metadata: %+v", d)
+			}
+		}
+	}
+	if !foundGlobal {
+		t.Fatalf("expected global-static/standards/security.md in allDocs: %+v", allDocs)
+	}
+
+	archOnly := s.collectRepoDocs(wikiDir, "architecture", nil)
+	if len(archOnly) != 1 || archOnly[0].Path != "arch.md" {
+		t.Fatalf("expected only arch.md for category=architecture, got %+v", archOnly)
+	}
+
+	// 3. enrichSearchProjectPayload
+	rawSearch := []byte(`{"results":[{"ref":["openwiki/arch.md"],"content":"arch snippet"}]}`)
+	enriched := s.enrichSearchProjectPayload(rawSearch, "TLS", 8, nil)
+	var parsed struct {
+		Results []map[string]any `json:"results"`
+	}
+	if err := json.Unmarshal(enriched, &parsed); err != nil {
+		t.Fatalf("unmarshal enriched failed: %v", err)
+	}
+	if len(parsed.Results) != 2 {
+		t.Fatalf("expected 2 search results (1 project + 1 global), got %d: %s", len(parsed.Results), string(enriched))
+	}
+	if parsed.Results[0]["knowledge_tier"] != "dynamic_auto" {
+		t.Fatalf("expected first hit dynamic_auto, got %v", parsed.Results[0]["knowledge_tier"])
+	}
+	if parsed.Results[1]["scope"] != "global" || parsed.Results[1]["knowledge_tier"] != "static_approved" {
+		t.Fatalf("expected second hit global static_approved, got %+v", parsed.Results[1])
+	}
+
+	// 4. Conflict arbitration rule prepended
+	prompt := prependConflictArbitrationRule("How does auth work?")
+	if !strings.Contains(prompt, "static_approved") || !strings.Contains(prompt, "How does auth work?") {
+		t.Fatalf("unexpected QA prompt: %q", prompt)
+	}
+}
