@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 为 OpenWiki 补齐对标通义灵码（Lingma）与 Qoder Repo Wiki 的核心产品交互与能力：可视化文档双栏阅读器 + 页面溯源 + Mermaid 工具栏、页内悬浮 Ask AI（含划词追问）、整库 Wiki ZIP 导出、生成前 `.openwikiignore` 范围体检与专题页一键推荐、以及 Portal 首页 `Cmd+K` 全局中文 CJK 内容检索。
+**Goal:** 在**完整保留现有经典交互（`index.html` / `admin.html` / 原版图谱 Visualizer）**的前提下，以独立双轨模式提供「✨ 切换至新版知识工作台 / ↩️ 切回旧版经典界面」按钮，补齐对标通义灵码（Lingma）与 Qoder Repo Wiki 的核心交互能力：可视化文档双栏阅读器 + 页面溯源 + Mermaid 工具栏、页内悬浮 Ask AI（含划词追问）、整库 Wiki ZIP 导出、生成前 `.openwikiignore` 范围体检与专题页一键推荐，以及 Portal 首页 `Cmd+K` 全局中文 CJK 内容检索。
 
 **Architecture:** 分为三个可独立交付的阶段：Phase A 聚焦 `src/visualize/` 与 `internal/api/repo_export.go`（零 LLM 消耗提升阅读、追问与导出体验）；Phase B 聚焦 `internal/api/search.go` 与 Portal `index.html`（复用 Plan 3 的 CJK Bigram 联邦检索引擎实现全平台内容直搜）；Phase C 聚焦 `internal/api/repo_scope.go` 与 Portal `admin.html`（对标 `wiki_plan.yaml` 的作用域体检与专题页模板推荐）。
 
@@ -282,3 +282,4 @@ Expected: PASS。
 git add deploy/unit1-orchestrator/internal/api deploy/unit2-portal/public
 git commit -m "feat(scope): add .openwikiignore scope inspector and smart custom page template recommender"
 ```
+

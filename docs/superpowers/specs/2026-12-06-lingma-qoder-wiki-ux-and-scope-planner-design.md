@@ -25,8 +25,18 @@
 
 ---
 
-## 2. 安全与架构边界
+## 2. 双轨共存与一键切换原则（不破坏现有交互）
+
+- **老交互 100% 保留**：现有 Portal `index.html`（独立仓库/微服务项目卡片 + 侧滑问答抽屉）、`admin.html`（批跑调度、配额、自定义 Wiki 三 Tab、MCP Token 管理）及 `/wiki/` 原版图谱优先 Visualizer 全部完整保留，默认可继续使用。
+- **独立新版交互 + 一键切换按钮**：
+  - 在 Portal 顶栏与 Visualizer 顶栏统一提供 **「✨ 体验新版知识工作台 / ↩️ 切回旧版经典界面」** 切换按钮；
+  - 切换状态持久化至 `localStorage.openwiki_ui_mode`（`"classic"` | `"v2"`）并支持 `?ui=classic|v2` URL 参数覆盖，零停机灰度、随时可回退。
+
+---
+
+## 3. 安全与架构边界
 
 - **CSP 兼容**：`src/visualize/page.ts` 保持 `default-src 'none'` + `connect-src 'self'`；所有阅读器内 `Ask AI` 请求走同源 `/qa/chat`（由 Nginx → Portal 注入 HMAC 身份头），严禁直连 `:3009`。
 - **导出沙箱**：`export-wiki` 仅打包 `openwiki/**/*.md` 与 `openwiki/knowledge/` 图片资产，严格排除 `.claims/`、`.git/` 与 `..` 路径穿越。
 - **权限一致性**：`/api/search` 严格复用 `AuthContext.AuthorizeProjectRead` 与域权限过滤，禁止跨业务域泄漏 `domain`/`private` 项目检索片段。
+
