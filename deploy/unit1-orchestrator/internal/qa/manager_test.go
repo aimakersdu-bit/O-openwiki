@@ -345,3 +345,23 @@ func TestManagerLRUEvictionRespectsInFlight(t *testing.T) {
 	}
 }
 
+func TestPrepareWorkerHomeDirSyncsWikiWorkspaces(t *testing.T) {
+	baseHome := t.TempDir()
+	t.Setenv("OPENWIKI_HOME", baseHome)
+	t.Setenv("OPENWIKI_CONFIG_DIR", baseHome)
+	if err := os.WriteFile(filepath.Join(baseHome, "wiki-workspaces.json"), []byte(`{"version":1,"wikis":[],"workspaces":[],"active":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	workerHome, err := prepareWorkerHomeDir("projects", "proj-sync-test")
+	if err != nil {
+		t.Fatalf("prepareWorkerHomeDir failed: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(workerHome, "wiki-workspaces.json"))
+	if err != nil {
+		t.Fatalf("expected wiki-workspaces.json synced into workerHome: %v", err)
+	}
+	if !strings.Contains(string(data), `"version":1`) {
+		t.Fatalf("unexpected wiki-workspaces.json contents: %s", string(data))
+	}
+}
+

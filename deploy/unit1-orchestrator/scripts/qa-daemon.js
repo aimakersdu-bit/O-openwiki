@@ -339,8 +339,18 @@ const server = http.createServer(async (req, res) => {
         let promptPrefix = `[系统指令：请必须使用中文（zh-CN）回答。为了保障代码安全，禁止直接输出完整源码文件或超过15行的长代码块，请只提供核心逻辑说明和简短片段。如果绘制 Mermaid 图表，请务必保证语法严谨（节点标签含有特殊字符、括号或空格时，请务必使用英文双引号括起，如 id["节点名称"]），确保图表正常解析。]\n\n`;
 
         // If this is a multi-repo virtual project workspace, inject architecture context
+        const digestManifestPath = path.join(repoDir, 'members-manifest.json');
         const projectMetaPath = path.join(repoDir, '.project-meta.json');
-        if (fs.existsSync(projectMetaPath)) {
+        if (fs.existsSync(digestManifestPath)) {
+          try {
+            const manifest = JSON.parse(fs.readFileSync(digestManifestPath, 'utf-8'));
+            promptPrefix += `[微服务聚合摘要工作区上下文：当前工作区为【${manifest.project_name || manifest.project_id}】二级摘要工作区，包含以下成员仓文档摘要：\n`;
+            for (const m of (manifest.members || [])) {
+              promptPrefix += `- /${m.digest_dir || ('members/' + m.alias + '/openwiki')} (服务名: ${m.repo_name || m.repo_id}, 角色: ${m.role || 'service'}, 就绪: ${Boolean(m.ready)})\n`;
+            }
+            promptPrefix += `请优先查阅 /openwiki/（项目全景摘要）、/openwiki/knowledge/（项目静态知识与人工规范）及 /members/<alias>/openwiki/（各成员仓摘要），严禁幻想未记录的源码实现，并在适当时使用 Mermaid 绘制跨服务交互时序图。]\n\n`;
+          } catch {}
+        } else if (fs.existsSync(projectMetaPath)) {
           try {
             const meta = JSON.parse(fs.readFileSync(projectMetaPath, 'utf-8'));
             promptPrefix += `[微服务架构上下文：当前工作区为【${meta.name || meta.project_id}】多微服务虚拟项目，包含以下微服务组件：\n`;

@@ -296,6 +296,10 @@ func prepareWorkerHomeDir(category, id string) (string, error) {
 		if envData, err := os.ReadFile(srcEnv); err == nil {
 			_ = os.WriteFile(filepath.Join(workerHome, ".env"), envData, 0o600)
 		}
+		srcRegistry := filepath.Join(baseOpenwiki, "wiki-workspaces.json")
+		if regData, err := os.ReadFile(srcRegistry); err == nil {
+			_ = os.WriteFile(filepath.Join(workerHome, "wiki-workspaces.json"), regData, 0o600)
+		}
 	}
 	return workerHome, nil
 }
