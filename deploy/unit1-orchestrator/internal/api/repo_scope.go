@@ -255,3 +255,4 @@ func (s *Server) handleRepoCustomPagesRecommend(w http.ResponseWriter, r *http.R
 	recs := RecommendCustomPages(repo.LocalPath)
 	_ = json.NewEncoder(w).Encode(map[string]any{"recommendations": recs})
 }
+

@@ -203,3 +203,4 @@ func (s *Server) handleGlobalSearch(w http.ResponseWriter, r *http.Request) {
 	globalSearchCache.set(cacheKey, hits)
 	_ = json.NewEncoder(w).Encode(map[string]any{"results": hits})
 }
+

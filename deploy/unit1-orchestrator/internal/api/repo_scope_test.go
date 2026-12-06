@@ -47,3 +47,4 @@ func TestRecommendCustomPages(t *testing.T) {
 		t.Fatalf("expected >= 2 recommendations, got %+v", recs)
 	}
 }
+

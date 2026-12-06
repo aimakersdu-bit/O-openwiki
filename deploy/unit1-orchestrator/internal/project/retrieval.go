@@ -15,10 +15,10 @@ import (
 // FederatedRetriever invokes scripts/federated-retrieval.mjs to run v0.9.0
 // searchWiki(root, req) and readWikiSections(root, req) across linked workspaces.
 type FederatedRetriever struct {
-	ScriptPath  string
-	DistDir     string
-	ConfigDir   string
-	Timeout     time.Duration
+	ScriptPath string
+	DistDir    string
+	ConfigDir  string
+	Timeout    time.Duration
 }
 
 // NewFederatedRetriever creates a retriever with sensible defaults.
@@ -158,4 +158,3 @@ func (r *FederatedRetriever) invoke(ctx context.Context, payload federatedRetrie
 	}
 	return json.RawMessage(stdout.Bytes()), nil
 }
-

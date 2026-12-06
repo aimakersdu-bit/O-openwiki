@@ -67,3 +67,4 @@ func TestFederatedRetrieverSearchAndReadWithSingleRepoFallback(t *testing.T) {
 		t.Fatalf("unexpected read section output: %s", string(readBytes))
 	}
 }
+

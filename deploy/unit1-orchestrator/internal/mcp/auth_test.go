@@ -71,3 +71,4 @@ func TestMCPAuthRequiresCredentialWhenEnabled(t *testing.T) {
 		t.Fatalf("expected unauthenticated request to fail when authRequired=true")
 	}
 }
+

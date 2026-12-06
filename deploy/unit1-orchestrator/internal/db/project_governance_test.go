@@ -27,3 +27,4 @@ func TestNormalizeProjectDocPathAndMCPTokenHashing(t *testing.T) {
 		t.Fatalf("HashMCPToken mismatch")
 	}
 }
+

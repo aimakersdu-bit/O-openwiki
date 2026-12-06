@@ -217,3 +217,4 @@ body.ws-body {
   .ws-reader-grid { grid-template-columns: 1fr; }
   .ws-tree-rail { max-height: 180px; border-right: none; border-bottom: 1px solid var(--ws-border); }
 }
+

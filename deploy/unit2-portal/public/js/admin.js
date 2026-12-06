@@ -30,17 +30,17 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Tab Navigation Setup
   // ==========================================
   const TAB_DEFS = [
-    { id: 'batch',      icon: '🚀', label: '批量调度',   sel: '#batchSection' },
-    { id: 'tokens',     icon: '📊', label: 'Token报表',  sel: '#tokenSection' },
-    { id: 'regrepo',    icon: '➕', label: '仓库注册',   sel: '#registerRepoForm' },
-    { id: 'repos',      icon: '📦', label: '仓库管理',   sel: '#adminRepoTable' },
-    { id: 'projects',   icon: '🏢', label: '微服务项目', sel: '#projectSection' },
-    { id: 'quota',      icon: '⚡', label: 'LLM限流',    sel: '#quotaSection' },
-    { id: 'gitauth',    icon: '🔑', label: 'Git认证',    sel: '#gitCredsSection' },
-    { id: 'storage',    icon: '💽', label: '存储资源池', sel: '#storageSection' },
-    { id: 'domains',    icon: '🗂️', label: '业务域字典', sel: '#domainDictSection' },
-    { id: 'rbac',       icon: '👥', label: '用户权限',   sel: '#rbacSection' },
-    { id: 'logs',       icon: '🧹', label: '日志清理',   sel: '#logDiskSection' },
+    { id: 'batch', icon: '🚀', label: '批量调度', sel: '#batchSection' },
+    { id: 'tokens', icon: '📊', label: 'Token报表', sel: '#tokenSection' },
+    { id: 'regrepo', icon: '➕', label: '仓库注册', sel: '#registerRepoForm' },
+    { id: 'repos', icon: '📦', label: '仓库管理', sel: '#adminRepoTable' },
+    { id: 'projects', icon: '🏢', label: '微服务项目', sel: '#projectSection' },
+    { id: 'quota', icon: '⚡', label: 'LLM限流', sel: '#quotaSection' },
+    { id: 'gitauth', icon: '🔑', label: 'Git认证', sel: '#gitCredsSection' },
+    { id: 'storage', icon: '💽', label: '存储资源池', sel: '#storageSection' },
+    { id: 'domains', icon: '🗂️', label: '业务域字典', sel: '#domainDictSection' },
+    { id: 'rbac', icon: '👥', label: '用户权限', sel: '#rbacSection' },
+    { id: 'logs', icon: '🧹', label: '日志清理', sel: '#logDiskSection' },
   ];
 
   const tabNav = document.getElementById('owAdminTabs');
@@ -97,7 +97,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       const reader = new FileReader();
       reader.onload = (ev) => {
         if (projArchMDTextarea) projArchMDTextarea.value = ev.target.result;
-        if (projArchMDFileHint) projArchMDFileHint.innerHTML = `已载入文件 <strong>${API.escapeHTML(file.name)}</strong> (${(file.size/1024).toFixed(1)} KB)，内容已填入下方编辑框。`;
+        if (projArchMDFileHint) projArchMDFileHint.innerHTML = `已载入文件 <strong>${API.escapeHTML(file.name)}</strong> (${(file.size / 1024).toFixed(1)} KB)，内容已填入下方编辑框。`;
       };
       reader.onerror = () => { alert('读取文件失败'); };
       reader.readAsText(file, 'UTF-8');
@@ -376,11 +376,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     const q = searchKeyword.toLowerCase();
     return cachedRepos.filter(r => {
       return (r.id && r.id.toLowerCase().includes(q)) ||
-             (r.name && r.name.toLowerCase().includes(q)) ||
-             (r.business_domain && r.business_domain.toLowerCase().includes(q)) ||
-             (r.git_url && r.git_url.toLowerCase().includes(q)) ||
-             (r.branch && r.branch.toLowerCase().includes(q)) ||
-             (r.local_path && r.local_path.toLowerCase().includes(q));
+        (r.name && r.name.toLowerCase().includes(q)) ||
+        (r.business_domain && r.business_domain.toLowerCase().includes(q)) ||
+        (r.git_url && r.git_url.toLowerCase().includes(q)) ||
+        (r.branch && r.branch.toLowerCase().includes(q)) ||
+        (r.local_path && r.local_path.toLowerCase().includes(q));
     });
   }
 
@@ -414,16 +414,16 @@ document.addEventListener('DOMContentLoaded', async () => {
           case 'running':
             buildBadge = '<span class="badge" style="background:rgba(56,189,248,0.2); color:var(--accent-color);">🔄 构建中...</span>';
             break;
-         case 'success':
-           buildBadge = '<span class="badge" style="background:rgba(74,222,128,0.2); color:var(--success-color);">✅ 构建成功</span>';
-           break;
+          case 'success':
+            buildBadge = '<span class="badge" style="background:rgba(74,222,128,0.2); color:var(--success-color);">✅ 构建成功</span>';
+            break;
           case 'completed':
             buildBadge = '<span class="badge" style="background:rgba(74,222,128,0.2); color:var(--success-color);">✅ 构建成功</span>';
             break;
           case 'interrupted':
             buildBadge = '<span class="badge" style="background:rgba(251,191,36,0.2); color:#f59e0b;">⚠️ 已中断</span>';
             break;
-         case 'failed':
+          case 'failed':
             buildBadge = '<span class="badge" style="background:rgba(248,113,113,0.2); color:var(--error-color);">❌ 构建失败</span>';
             break;
           case 'skipped':
@@ -659,7 +659,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       cachedRepos = repos || [];
 
       // Ensure domain dropdowns have options
-      populateDomainDropdown(repoDomainSelect, repoCustomDomainInput, repoDomainSelect ? repoDomainSelect.value : '', true).catch(() => {});
+      populateDomainDropdown(repoDomainSelect, repoCustomDomainInput, repoDomainSelect ? repoDomainSelect.value : '', true).catch(() => { });
 
       if (!repos || repos.length === 0) {
         adminTableBody.innerHTML = '<tr><td colspan="7" style="text-align:center; color: var(--text-secondary); padding: 2rem;">暂无已注册仓库。</td></tr>';
@@ -832,13 +832,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       const subReposText = (p.repos || []).map(r => `${r.alias_name || ''} ${r.repo_id || ''} ${r.role || ''}`).join(' ').toLowerCase();
 
       return (p.id && p.id.toLowerCase().includes(q)) ||
-             (p.name && p.name.toLowerCase().includes(q)) ||
-             (p.tri_code && p.tri_code.toLowerCase().includes(q)) ||
-             (p.query_key && p.query_key.toLowerCase().includes(q)) ||
-             (p.business_domain && p.business_domain.toLowerCase().includes(q)) ||
-             (p.description && p.description.toLowerCase().includes(q)) ||
-             (p.local_path && p.local_path.toLowerCase().includes(q)) ||
-             subReposText.includes(q);
+        (p.name && p.name.toLowerCase().includes(q)) ||
+        (p.tri_code && p.tri_code.toLowerCase().includes(q)) ||
+        (p.query_key && p.query_key.toLowerCase().includes(q)) ||
+        (p.business_domain && p.business_domain.toLowerCase().includes(q)) ||
+        (p.description && p.description.toLowerCase().includes(q)) ||
+        (p.local_path && p.local_path.toLowerCase().includes(q)) ||
+        subReposText.includes(q);
     });
   }
 
@@ -936,7 +936,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (document.getElementById('projKnowledgeGitUrl')) document.getElementById('projKnowledgeGitUrl').value = '';
     if (document.getElementById('projKnowledgeBranch')) document.getElementById('projKnowledgeBranch').value = '';
     if (document.getElementById('projCustomPrompt')) document.getElementById('projCustomPrompt').value = '';
-    populateDomainSelect('').catch(()=>{});
+    populateDomainSelect('').catch(() => { });
     projAlert.style.display = 'none';
     renderReposPicker([]);
     projectModal.style.display = 'flex';
@@ -1213,7 +1213,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (document.getElementById('projKnowledgeGitUrl')) document.getElementById('projKnowledgeGitUrl').value = proj.knowledge_git_url || '';
         if (document.getElementById('projKnowledgeBranch')) document.getElementById('projKnowledgeBranch').value = proj.knowledge_branch || '';
         if (document.getElementById('projCustomPrompt')) document.getElementById('projCustomPrompt').value = proj.custom_prompt || '';
-        populateDomainSelect(proj.business_domain || '').catch(()=>{});
+        populateDomainSelect(proj.business_domain || '').catch(() => { });
         projAlert.style.display = 'none';
 
         renderReposPicker(proj.repos || []);
@@ -1594,7 +1594,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           (domains || []).forEach(d => {
             if (d.name && d.code) domainCodeByNameMap.set(d.name, String(d.code).toUpperCase());
           });
-        } catch (_) {}
+        } catch (_) { }
       }
       repos = repos.map(r => {
         if (!r.tri_code && r.business_domain && domainCodeByNameMap.has(r.business_domain)) {
@@ -1641,7 +1641,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           activeBatchId = autoData.batch_run.id;
           localStorage.setItem('openwiki_active_batch_id', activeBatchId);
         }
-      } catch (_) {}
+      } catch (_) { }
     }
 
     if (!activeBatchId) {
@@ -2317,8 +2317,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         const used = v.used_bytes || 0;
         const usedPct = total > 0 ? (used / total * 100) : 0;
         const color = usedPct > 80 ? '#ef4444' : (usedPct > 60 ? '#f59e0b' : '#10b981');
-        const capGB = (total / (1024*1024*1024)).toFixed(1);
-        const usedGB = (used / (1024*1024*1024)).toFixed(1);
+        const capGB = (total / (1024 * 1024 * 1024)).toFixed(1);
+        const usedGB = (used / (1024 * 1024 * 1024)).toFixed(1);
 
         return `
           <div style="background:var(--bg-secondary); padding:1rem; border-radius:8px; border:1px solid var(--border-color); display:flex; flex-direction:column; justify-content:space-between;">
@@ -2403,7 +2403,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         applyRebalancePlanBtn.style.display = 'inline-block';
         rebalancePlanList.innerHTML = currentRebalancePlan.map(m => `
           <div style="margin-bottom:0.4rem;">
-            📦 仓库 <strong>${API.escapeHTML(m.repo_id)}</strong> (${(m.size_bytes / (1024*1024)).toFixed(1)} MB): 
+            📦 仓库 <strong>${API.escapeHTML(m.repo_id)}</strong> (${(m.size_bytes / (1024 * 1024)).toFixed(1)} MB): 
             从 <code style="color:#ef4444;">${API.escapeHTML(m.from_volume_id || m.from_volume)}</code> 迁移到 
             <code style="color:#10b981;">${API.escapeHTML(m.to_volume_id || m.to_volume)}</code>
             ${m.reason ? `<span style="font-size:0.8rem; color:var(--text-secondary);">(${API.escapeHTML(m.reason)})</span>` : ''}
@@ -2579,7 +2579,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     try {
       const stats = await API.getLogStats();
       if (!stats) return;
-      const sizeMB = (stats.total_bytes / (1024*1024)).toFixed(1);
+      const sizeMB = (stats.total_bytes / (1024 * 1024)).toFixed(1);
       logDiskStatsText.innerHTML = `
         <span style="color:#38bdf8;">${sizeMB} MB</span> 
         <span style="font-size:0.85rem; color:var(--text-secondary); font-weight:normal;">(${stats.file_count || 0} 个日志文件 · 挂载点: <code>${API.escapeHTML(stats.log_dir)}</code>)</span>
@@ -2598,7 +2598,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       cleanupLogsBtn.textContent = '⏳ 清理中...';
       try {
         const res = await API.cleanupLogs({ older_than_days: days });
-        const freedMB = ((res.deleted_bytes || 0) / (1024*1024)).toFixed(1);
+        const freedMB = ((res.deleted_bytes || 0) / (1024 * 1024)).toFixed(1);
         showAlert(`已成功清理 ${res.deleted_files || 0} 个过期日志文件，释放空间 ${freedMB} MB！`, 'success');
         loadLogStats();
       } catch (err) {
@@ -2637,7 +2637,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       (list || []).forEach(d => {
         if (d.name && d.code) domainCodeByNameMap.set(d.name, String(d.code).toUpperCase());
       });
-      populateDomainDropdown(repoDomainSelect, repoCustomDomainInput, repoDomainSelect ? repoDomainSelect.value : '', true).catch(() => {});
+      populateDomainDropdown(repoDomainSelect, repoCustomDomainInput, repoDomainSelect ? repoDomainSelect.value : '', true).catch(() => { });
       if (!list || list.length === 0) {
         domainsTableBody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:var(--text-secondary);">尚未配置业务域。新增后将作为仓库导入与项目编排的下拉选项。</td></tr>';
         return;
@@ -3105,7 +3105,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       const aggEl = document.getElementById('defaultProjectAutoAggregate');
       if (modeEl && def.project_workspace_mode) modeEl.value = def.project_workspace_mode;
       if (aggEl) aggEl.checked = def.project_auto_aggregate !== false;
-    } catch (_) {}
+    } catch (_) { }
     try {
       const res = await API.listMCPTokens();
       const listEl = document.getElementById('mcpTokensList');
@@ -3125,7 +3125,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           loadProjectDefaultsAndTokens();
         });
       });
-    } catch (_) {}
+    } catch (_) { }
   }
   const saveProjDefaultsBtn = document.getElementById('saveProjectDefaultsBtn');
   if (saveProjDefaultsBtn) {

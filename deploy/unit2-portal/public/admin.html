@@ -1,11 +1,13 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
+
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>仓库运维管理 - 百信 RepoWiki</title>
   <link rel="stylesheet" href="css/style.css">
 </head>
+
 <body>
   <!-- Header Navbar -->
   <header class="navbar">
@@ -19,7 +21,8 @@
         <li><a href="admin.html" class="active">⚙️ 仓库运维与构建</a></li>
         <li><a href="history.html">💬 问答审计</a></li>
         <li><a href="training-custom-docs.html" target="_blank" title="查看自定义文档规范、实施SOP与ZK实战演示">💡 使用帮助</a></li>
-        <li><a href="workspace.html" id="switchToV2Btn" style="color:#60a5fa; font-weight:600;" title="切换至 Plan 5 新版知识工作台（支持 Cmd+K 中文全文检索）">✨ 新版知识工作台</a></li>
+        <li><a href="workspace.html" id="switchToV2Btn" style="color:#60a5fa; font-weight:600;"
+            title="切换至 Plan 5 新版知识工作台（支持 Cmd+K 中文全文检索）">✨ 新版知识工作台</a></li>
       </ul>
     </div>
     <div id="navbarUser"></div>
@@ -32,7 +35,8 @@
     <!-- Tab Panels Container (sections get wrapped here by admin.js) -->
     <div id="owAdminPanels"></div>
     <!-- Batch Scheduler & Observability Section -->
-    <section class="card" id="batchSection" style="margin-bottom: 1.5rem; border-left: 4px solid var(--primary-color, #3b82f6);">
+    <section class="card" id="batchSection"
+      style="margin-bottom: 1.5rem; border-left: 4px solid var(--primary-color, #3b82f6);">
       <div class="dashboard-header" style="flex-wrap: wrap; gap: 0.75rem;">
         <div>
           <h2>🚀 全行基线批量调度与算力保护</h2>
@@ -45,26 +49,34 @@
       </div>
 
       <!-- Batch Overview Banner -->
-      <div id="batchOverviewCard" style="background: var(--bg-secondary, #1e293b); padding: 1.25rem; border-radius: 8px; margin-top: 1rem; border: 1px solid var(--border-color, #334155);">
-        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem; margin-bottom: 1rem;">
+      <div id="batchOverviewCard"
+        style="background: var(--bg-secondary, #1e293b); padding: 1.25rem; border-radius: 8px; margin-top: 1rem; border: 1px solid var(--border-color, #334155);">
+        <div
+          style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem; margin-bottom: 1rem;">
           <div>
             <div style="font-size: 0.85rem; color: var(--text-secondary, #94a3b8); margin-bottom: 0.25rem;">当前批跑状态</div>
             <div style="display: flex; align-items: center; gap: 0.75rem;">
-              <span id="batchStatusBadge" class="badge" style="background: #3b82f6; color: #fff; font-size: 0.9rem; padding: 0.25rem 0.6rem; border-radius: 4px;">无正在运行的批跑</span>
-              <span id="batchWindowBadge" class="badge" style="background: #10b981; color: #fff; font-size: 0.85rem; padding: 0.2rem 0.5rem; border-radius: 4px; display:none;">🌙 夜间窗口生效中</span>
+              <span id="batchStatusBadge" class="badge"
+                style="background: #3b82f6; color: #fff; font-size: 0.9rem; padding: 0.25rem 0.6rem; border-radius: 4px;">无正在运行的批跑</span>
+              <span id="batchWindowBadge" class="badge"
+                style="background: #10b981; color: #fff; font-size: 0.85rem; padding: 0.2rem 0.5rem; border-radius: 4px; display:none;">🌙
+                夜间窗口生效中</span>
             </div>
           </div>
           <div>
-            <div style="font-size: 0.85rem; color: var(--text-secondary, #94a3b8); margin-bottom: 0.25rem;">动态预估剩余耗时 (ETA)</div>
+            <div style="font-size: 0.85rem; color: var(--text-secondary, #94a3b8); margin-bottom: 0.25rem;">动态预估剩余耗时
+              (ETA)</div>
             <div id="batchETABadge" style="font-size: 1.25rem; font-weight: bold; color: #f59e0b;">-</div>
           </div>
           <div>
             <div style="font-size: 0.85rem; color: var(--text-secondary, #94a3b8); margin-bottom: 0.25rem;">任务完成度</div>
-            <div id="batchProgressText" style="font-size: 1.1rem; font-weight: bold; color: var(--text-primary, #f8fafc);">0 / 0 (0%)</div>
+            <div id="batchProgressText"
+              style="font-size: 1.1rem; font-weight: bold; color: var(--text-primary, #f8fafc);">0 / 0 (0%)</div>
           </div>
           <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;" id="batchControlButtons">
             <button id="startBatchBtn" class="btn btn-primary btn-sm" style="display:none;">▶️ 立即开始调度</button>
-            <button id="disableNightModeBtn" class="btn btn-warning btn-sm" style="display:none;">☀️ 关闭夜间限制 (立即跑)</button>
+            <button id="disableNightModeBtn" class="btn btn-warning btn-sm" style="display:none;">☀️ 关闭夜间限制
+              (立即跑)</button>
             <button id="pauseBatchBtn" class="btn btn-secondary btn-sm" style="display:none;">⏸️ 暂停调度</button>
             <button id="resumeBatchBtn" class="btn btn-primary btn-sm" style="display:none;">▶️ 恢复调度</button>
             <button id="retryFailedBatchBtn" class="btn btn-warning btn-sm" style="display:none;">🔁 失败任务批量重跑</button>
@@ -73,27 +85,39 @@
         </div>
 
         <!-- Progress Bar -->
-        <div style="width: 100%; background: #334155; height: 10px; border-radius: 5px; overflow: hidden; margin-bottom: 1rem;">
-          <div id="batchProgressBar" style="width: 0%; height: 100%; background: linear-gradient(90deg, #3b82f6, #10b981); transition: width 0.4s ease;"></div>
+        <div
+          style="width: 100%; background: #334155; height: 10px; border-radius: 5px; overflow: hidden; margin-bottom: 1rem;">
+          <div id="batchProgressBar"
+            style="width: 0%; height: 100%; background: linear-gradient(90deg, #3b82f6, #10b981); transition: width 0.4s ease;">
+          </div>
         </div>
 
         <!-- Failed Batch Tasks Summary & One-Click Requeue -->
-        <div id="batchFailedPanel" style="display:none; margin-bottom: 1rem; padding: 0.75rem 1rem; border-radius: 6px; background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.35);">
-          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.5rem;">
-            <strong style="color:#fca5a5; font-size:0.9rem;">❌ 本批跑存在失败任务（<span id="batchFailedCountText">0</span> 个），可直接批量重跑并重新投入调度：</strong>
+        <div id="batchFailedPanel"
+          style="display:none; margin-bottom: 1rem; padding: 0.75rem 1rem; border-radius: 6px; background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.35);">
+          <div
+            style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.5rem;">
+            <strong style="color:#fca5a5; font-size:0.9rem;">❌ 本批跑存在失败任务（<span id="batchFailedCountText">0</span>
+              个），可直接批量重跑并重新投入调度：</strong>
             <button id="retryAllFailedPanelBtn" class="btn btn-warning btn-sm">🔁 全部失败任务重跑</button>
           </div>
-          <div id="batchFailedList" style="display:flex; flex-direction:column; gap:0.4rem; max-height:180px; overflow-y:auto;"></div>
+          <div id="batchFailedList"
+            style="display:flex; flex-direction:column; gap:0.4rem; max-height:180px; overflow-y:auto;"></div>
         </div>
 
         <!-- Dynamic Concurrency Heat Adjustment Slider -->
-        <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 1rem; border-top: 1px solid var(--border-color, #334155); padding-top: 1rem;">
+        <div
+          style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 1rem; border-top: 1px solid var(--border-color, #334155); padding-top: 1rem;">
           <div style="display: flex; align-items: center; gap: 0.75rem; flex: 1; min-width: 300px;">
-            <label for="concurrencySlider" style="font-weight: 500; font-size: 0.9rem; color: var(--text-primary, #f8fafc); white-space: nowrap;">
-              ⚡ 动态并发限流 (Slot 1~100): <span id="concurrencyVal" style="color: #3b82f6; font-size: 1.1rem; font-weight: bold;">2</span>
+            <label for="concurrencySlider"
+              style="font-weight: 500; font-size: 0.9rem; color: var(--text-primary, #f8fafc); white-space: nowrap;">
+              ⚡ 动态并发限流 (Slot 1~100): <span id="concurrencyVal"
+                style="color: #3b82f6; font-size: 1.1rem; font-weight: bold;">2</span>
             </label>
             <input type="range" id="concurrencySlider" min="1" max="100" value="2" style="flex: 1; cursor: pointer;" />
-            <input type="number" id="concurrencyInput" min="1" max="100" value="2" style="width: 65px; padding: 0.25rem 0.4rem; border-radius: 4px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary); text-align: center; font-size: 0.9rem;" title="直接输入并发 Slot 数 (1-100)" />
+            <input type="number" id="concurrencyInput" min="1" max="100" value="2"
+              style="width: 65px; padding: 0.25rem 0.4rem; border-radius: 4px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary); text-align: center; font-size: 0.9rem;"
+              title="直接输入并发 Slot 数 (1-100)" />
             <button id="applyConcurrencyBtn" class="btn btn-primary btn-sm">实时应用</button>
           </div>
           <div id="slotIndicators" style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
@@ -112,27 +136,37 @@
         </div>
         <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
           <button id="copyFeishuTSVBtn" class="btn btn-primary">📋 一键复制飞书表格数据 (TSV)</button>
-          <a id="downloadCSVBtn" href="/portal/telemetry/tokens/export?format=csv" class="btn btn-secondary">📥 下载 CSV</a>
+          <a id="downloadCSVBtn" href="/portal/telemetry/tokens/export?format=csv" class="btn btn-secondary">📥 下载
+            CSV</a>
         </div>
       </div>
 
       <!-- Quick Metrics Grid -->
-      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; margin-top: 1rem;">
-        <div style="background: var(--bg-secondary, #1e293b); padding: 1rem; border-radius: 6px; border: 1px solid var(--border-color, #334155);">
+      <div
+        style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; margin-top: 1rem;">
+        <div
+          style="background: var(--bg-secondary, #1e293b); padding: 1rem; border-radius: 6px; border: 1px solid var(--border-color, #334155);">
           <div style="font-size: 0.85rem; color: var(--text-secondary, #94a3b8);">今日 Prompt Tokens</div>
-          <div id="statPromptTokens" style="font-size: 1.3rem; font-weight: bold; color: #38bdf8; margin-top: 0.25rem;">0</div>
+          <div id="statPromptTokens" style="font-size: 1.3rem; font-weight: bold; color: #38bdf8; margin-top: 0.25rem;">
+            0</div>
         </div>
-        <div style="background: var(--bg-secondary, #1e293b); padding: 1rem; border-radius: 6px; border: 1px solid var(--border-color, #334155);">
+        <div
+          style="background: var(--bg-secondary, #1e293b); padding: 1rem; border-radius: 6px; border: 1px solid var(--border-color, #334155);">
           <div style="font-size: 0.85rem; color: var(--text-secondary, #94a3b8);">今日 Completion Tokens</div>
-          <div id="statCompletionTokens" style="font-size: 1.3rem; font-weight: bold; color: #a855f7; margin-top: 0.25rem;">0</div>
+          <div id="statCompletionTokens"
+            style="font-size: 1.3rem; font-weight: bold; color: #a855f7; margin-top: 0.25rem;">0</div>
         </div>
-        <div style="background: var(--bg-secondary, #1e293b); padding: 1rem; border-radius: 6px; border: 1px solid var(--border-color, #334155);">
+        <div
+          style="background: var(--bg-secondary, #1e293b); padding: 1rem; border-radius: 6px; border: 1px solid var(--border-color, #334155);">
           <div style="font-size: 0.85rem; color: var(--text-secondary, #94a3b8);">今日总消耗 Tokens</div>
-          <div id="statTotalTokens" style="font-size: 1.3rem; font-weight: bold; color: #f59e0b; margin-top: 0.25rem;">0</div>
+          <div id="statTotalTokens" style="font-size: 1.3rem; font-weight: bold; color: #f59e0b; margin-top: 0.25rem;">0
+          </div>
         </div>
-        <div style="background: var(--bg-secondary, #1e293b); padding: 1rem; border-radius: 6px; border: 1px solid var(--border-color, #334155);">
+        <div
+          style="background: var(--bg-secondary, #1e293b); padding: 1rem; border-radius: 6px; border: 1px solid var(--border-color, #334155);">
           <div style="font-size: 0.85rem; color: var(--text-secondary, #94a3b8);">Git Diff 跳过节省 Tokens</div>
-          <div id="statSavedTokens" style="font-size: 1.3rem; font-weight: bold; color: #10b981; margin-top: 0.25rem;">0</div>
+          <div id="statSavedTokens" style="font-size: 1.3rem; font-weight: bold; color: #10b981; margin-top: 0.25rem;">0
+          </div>
         </div>
       </div>
 
@@ -152,7 +186,9 @@
             </tr>
           </thead>
           <tbody>
-            <tr><td colspan="8" style="text-align:center; color:var(--text-secondary);">暂无 Token 消耗数据</td></tr>
+            <tr>
+              <td colspan="8" style="text-align:center; color:var(--text-secondary);">暂无 Token 消耗数据</td>
+            </tr>
           </tbody>
         </table>
       </div>
@@ -187,17 +223,21 @@
 
         <div style="display: grid; grid-template-columns: 2fr 1fr; gap: 1rem;">
           <div class="form-group">
-            <label for="repoBusinessDomain">所属业务域 <span style="color:var(--text-secondary); font-weight:normal;">(必填，如消金、零售金融)</span></label>
+            <label for="repoBusinessDomain">所属业务域 <span
+                style="color:var(--text-secondary); font-weight:normal;">(必填，如消金、零售金融)</span></label>
             <div style="display: flex; gap: 0.5rem;">
-              <select id="repoBusinessDomain" required style="flex: 1; padding: 0.5rem; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);">
+              <select id="repoBusinessDomain" required
+                style="flex: 1; padding: 0.5rem; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);">
                 <option value="" disabled selected>-- 请选择业务域 --</option>
               </select>
-              <input type="text" id="repoCustomBusinessDomain" placeholder="输入自定义业务域" style="flex: 1; display: none; padding: 0.5rem; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);">
+              <input type="text" id="repoCustomBusinessDomain" placeholder="输入自定义业务域"
+                style="flex: 1; display: none; padding: 0.5rem; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);">
             </div>
           </div>
           <div class="form-group">
             <label for="repoTier">核心等级 (Tier)</label>
-            <select id="repoTier" style="width: 100%; padding: 0.5rem; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);">
+            <select id="repoTier"
+              style="width: 100%; padding: 0.5rem; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);">
               <option value="A">A 级 (核心高优)</option>
               <option value="B" selected>B 级 (普通微服务)</option>
               <option value="C">C 级 (边缘/低频)</option>
@@ -207,7 +247,8 @@
 
         <div style="display: grid; grid-template-columns: 2fr 1fr; gap: 1rem;">
           <div class="form-group">
-            <label for="localPath">服务器本地工作目录 <span style="color:var(--text-secondary); font-weight:normal;">(可选，默认 /var/openwiki/repos/&lt;repo_id&gt;)</span></label>
+            <label for="localPath">服务器本地工作目录 <span style="color:var(--text-secondary); font-weight:normal;">(可选，默认
+                /var/openwiki/repos/&lt;repo_id&gt;)</span></label>
             <input type="text" id="localPath" placeholder="/var/openwiki/repos/order-service">
           </div>
           <div class="form-group">
@@ -232,14 +273,18 @@
       </div>
 
       <!-- 搜索查询与每页条数控制栏 -->
-      <div class="dashboard-toolbar" style="margin-bottom: 1rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem;">
+      <div class="dashboard-toolbar"
+        style="margin-bottom: 1rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem;">
         <div style="display: flex; gap: 0.5rem; align-items: center; flex: 1; max-width: 480px; position: relative;">
-          <input type="text" id="adminSearchInput" class="toolbar-input" placeholder="🔍 搜索仓库 ID、名称、Git 地址、分支..." style="width: 100%; padding: 0.45rem 0.75rem; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);" />
-          <button id="adminClearSearchBtn" style="display:none; position: absolute; right: 8px; background: transparent; border: none; color: var(--text-secondary); cursor: pointer; font-size: 0.9rem;">✕</button>
+          <input type="text" id="adminSearchInput" class="toolbar-input" placeholder="🔍 搜索仓库 ID、名称、Git 地址、分支..."
+            style="width: 100%; padding: 0.45rem 0.75rem; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);" />
+          <button id="adminClearSearchBtn"
+            style="display:none; position: absolute; right: 8px; background: transparent; border: none; color: var(--text-secondary); cursor: pointer; font-size: 0.9rem;">✕</button>
         </div>
         <div style="display: flex; gap: 0.5rem; align-items: center; font-size: 0.85rem; color: var(--text-secondary);">
           <span>每页显示:</span>
-          <select id="adminPageSizeSelect" style="padding: 0.35rem 0.6rem; border-radius: 4px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);">
+          <select id="adminPageSizeSelect"
+            style="padding: 0.35rem 0.6rem; border-radius: 4px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);">
             <option value="10">10 条</option>
             <option value="20">20 条</option>
             <option value="50">50 条</option>
@@ -268,7 +313,8 @@
       </div>
 
       <!-- 分页栏容器 -->
-      <div id="adminPaginationBar" class="pagination-bar" style="margin-top: 1rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
+      <div id="adminPaginationBar" class="pagination-bar"
+        style="margin-top: 1rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
       </div>
     </section>
 
@@ -286,21 +332,28 @@
       </div>
 
       <!-- 搜索查询、分类筛选与每页条数控制栏 -->
-      <div class="dashboard-toolbar" style="margin-bottom: 1rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem;">
+      <div class="dashboard-toolbar"
+        style="margin-bottom: 1rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem;">
         <div style="display: flex; gap: 0.5rem; align-items: center; flex: 1; max-width: 480px; position: relative;">
-          <input type="text" id="projSearchInput" class="toolbar-input" placeholder="🔍 搜索微服务项目 ID、名称、三字码、业务域、组件仓库..." style="width: 100%; padding: 0.45rem 0.75rem; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);" />
-          <button id="projClearSearchBtn" style="display:none; position: absolute; right: 8px; background: transparent; border: none; color: var(--text-secondary); cursor: pointer; font-size: 0.9rem;">✕</button>
+          <input type="text" id="projSearchInput" class="toolbar-input" placeholder="🔍 搜索微服务项目 ID、名称、三字码、业务域、组件仓库..."
+            style="width: 100%; padding: 0.45rem 0.75rem; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);" />
+          <button id="projClearSearchBtn"
+            style="display:none; position: absolute; right: 8px; background: transparent; border: none; color: var(--text-secondary); cursor: pointer; font-size: 0.9rem;">✕</button>
         </div>
         <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
-          <div style="display: flex; gap: 0.35rem; align-items: center; font-size: 0.85rem; color: var(--text-secondary);">
+          <div
+            style="display: flex; gap: 0.35rem; align-items: center; font-size: 0.85rem; color: var(--text-secondary);">
             <span>业务域:</span>
-            <select id="projDomainFilter" style="padding: 0.35rem 0.6rem; border-radius: 4px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);">
+            <select id="projDomainFilter"
+              style="padding: 0.35rem 0.6rem; border-radius: 4px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);">
               <option value="all">全部业务域</option>
             </select>
           </div>
-          <div style="display: flex; gap: 0.35rem; align-items: center; font-size: 0.85rem; color: var(--text-secondary);">
+          <div
+            style="display: flex; gap: 0.35rem; align-items: center; font-size: 0.85rem; color: var(--text-secondary);">
             <span>运行状态:</span>
-            <select id="projStatusFilter" style="padding: 0.35rem 0.6rem; border-radius: 4px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);">
+            <select id="projStatusFilter"
+              style="padding: 0.35rem 0.6rem; border-radius: 4px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);">
               <option value="all">全部状态</option>
               <option value="running">🔄 构建中 / 运行中</option>
               <option value="success">✅ 构建完成</option>
@@ -308,9 +361,11 @@
               <option value="never_built">⏳ 尚未构建</option>
             </select>
           </div>
-          <div style="display: flex; gap: 0.5rem; align-items: center; font-size: 0.85rem; color: var(--text-secondary);">
+          <div
+            style="display: flex; gap: 0.5rem; align-items: center; font-size: 0.85rem; color: var(--text-secondary);">
             <span>每页显示:</span>
-            <select id="projPageSizeSelect" style="padding: 0.35rem 0.6rem; border-radius: 4px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);">
+            <select id="projPageSizeSelect"
+              style="padding: 0.35rem 0.6rem; border-radius: 4px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);">
               <option value="10">10 条</option>
               <option value="20">20 条</option>
               <option value="50">50 条</option>
@@ -334,18 +389,22 @@
             </tr>
           </thead>
           <tbody>
-            <tr><td colspan="7" style="text-align:center; color:var(--text-secondary);">正在加载微服务项目...</td></tr>
+            <tr>
+              <td colspan="7" style="text-align:center; color:var(--text-secondary);">正在加载微服务项目...</td>
+            </tr>
           </tbody>
         </table>
       </div>
 
       <!-- 分页栏容器 -->
-      <div id="projPaginationBar" class="pagination-bar" style="margin-top: 1rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
+      <div id="projPaginationBar" class="pagination-bar"
+        style="margin-top: 1rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
       </div>
     </section>
 
     <!-- Super Admin Section 1: LLM Quota & Dynamic Rate Limit Settings -->
-    <section class="card super-admin-only" id="quotaSection" style="margin-top: 1.5rem; border-left: 4px solid #f59e0b;">
+    <section class="card super-admin-only" id="quotaSection"
+      style="margin-top: 1.5rem; border-left: 4px solid #f59e0b;">
       <div class="dashboard-header">
         <div>
           <h2>⚡ 行内私有 LLM 算力与网关限流配置</h2>
@@ -417,23 +476,27 @@
             <input type="number" id="quotaDailyBaselineMigrationCap" min="0" step="1" placeholder="例如 20">
           </div>
           <div class="form-group" style="display:flex; flex-direction:column; justify-content:center;">
-            <label style="display:flex; align-items:center; gap:0.5rem; cursor:pointer; margin-top:0.5rem; font-weight:500;">
+            <label
+              style="display:flex; align-items:center; gap:0.5rem; cursor:pointer; margin-top:0.5rem; font-weight:500;">
               <input type="checkbox" id="quotaAutoThrottleEnabled" checked style="width:16px; height:16px;">
               遇到 429 自动降并发 (解除限制时推荐关闭)
             </label>
-            <label style="display:flex; align-items:center; gap:0.5rem; cursor:pointer; margin-top:0.5rem; font-weight:500;">
+            <label
+              style="display:flex; align-items:center; gap:0.5rem; cursor:pointer; margin-top:0.5rem; font-weight:500;">
               <input type="checkbox" id="quotaSkeletonFirst" checked style="width:16px; height:16px;">
               框架优先编译 (先出 quickstart 与顶层概览，后续夜间细化)
             </label>
           </div>
         </div>
 
-        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem; margin-top: 0.5rem; padding-top: 0.5rem; border-top: 1px solid var(--border-color, #334155);">
+        <div
+          style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem; margin-top: 0.5rem; padding-top: 0.5rem; border-top: 1px solid var(--border-color, #334155);">
           <div style="font-size: 0.85rem; color: var(--text-secondary, #94a3b8);" id="quotaStatusText">
             近 60 分钟拦截与自适应降级次数: <span id="quotaThrottledCount" style="color: #f59e0b; font-weight: bold;">0</span> 次
           </div>
           <div style="display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap;">
-            <button type="button" id="unlimitQuotaBtn" class="btn btn-warning" style="background: #f59e0b; color: #0f172a; font-weight: 700; border: none; padding: 0.55rem 1.1rem; border-radius: 6px; cursor: pointer;">
+            <button type="button" id="unlimitQuotaBtn" class="btn btn-warning"
+              style="background: #f59e0b; color: #0f172a; font-weight: 700; border: none; padding: 0.55rem 1.1rem; border-radius: 6px; cursor: pointer;">
               🚀 一键解除所有 LLM 配额限制 (不限 TPM/RPM)
             </button>
             <button type="submit" class="btn btn-primary">💾 保存并实时下发配额</button>
@@ -450,10 +513,12 @@
           <p class="subtitle">全局默认工作区模式（二级摘要 digest / 软链 symlink）、每日 05:30 脏项目自动聚合，以及按业务域隔离的 MCP Bearer Token 签发与吊销</p>
         </div>
       </div>
-      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:1rem; margin-top:0.75rem; align-items:end;">
+      <div
+        style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:1rem; margin-top:0.75rem; align-items:end;">
         <div class="form-group">
           <label for="defaultProjectWorkspaceMode">全局默认工作区模式</label>
-          <select id="defaultProjectWorkspaceMode" style="width:100%; padding:0.5rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+          <select id="defaultProjectWorkspaceMode"
+            style="width:100%; padding:0.5rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
             <option value="digest">digest（推荐：去源码软链 + 二级摘要聚合）</option>
             <option value="symlink">symlink（兼容：传统源码软链）</option>
           </select>
@@ -472,44 +537,54 @@
       <div style="margin-top:1.25rem; padding-top:1rem; border-top:1px solid var(--border-color, #334155);">
         <h3 style="margin-bottom:0.5rem; font-size:1rem;">🔑 MCP Bearer Token 生命周期管理</h3>
         <div style="display:grid; grid-template-columns: 1fr 140px 1fr auto; gap:0.5rem; margin-bottom:0.75rem;">
-          <input type="text" id="mcpTokenNameInput" placeholder="Token 名称，如 cursor-fin-dev" style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
-          <select id="mcpTokenRoleInput" style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+          <input type="text" id="mcpTokenNameInput" placeholder="Token 名称，如 cursor-fin-dev"
+            style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+          <select id="mcpTokenRoleInput"
+            style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
             <option value="viewer">viewer（域内只读）</option>
             <option value="group_leader">group_leader（域管理员）</option>
             <option value="super_admin">super_admin（全局）</option>
           </select>
-          <input type="text" id="mcpTokenDomainsInput" placeholder="授权域（逗号分隔，如 finance,risk）" style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+          <input type="text" id="mcpTokenDomainsInput" placeholder="授权域（逗号分隔，如 finance,risk）"
+            style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
           <button type="button" id="createMCPTokenBtn" class="btn btn-primary btn-sm">➕ 签发 Token</button>
         </div>
-        <div id="mcpTokenCreatedBanner" class="alert alert-success" style="display:none; margin-bottom:0.75rem; font-family:monospace; word-break:break-all;"></div>
+        <div id="mcpTokenCreatedBanner" class="alert alert-success"
+          style="display:none; margin-bottom:0.75rem; font-family:monospace; word-break:break-all;"></div>
         <div id="mcpTokensList" style="font-size:0.85rem;"></div>
       </div>
     </section>
 
     <!-- Super Admin Section: Unified Git Credentials -->
-    <section class="card super-admin-only" id="gitCredsSection" style="margin-top: 1.5rem; border-left: 4px solid #38bdf8;">
+    <section class="card super-admin-only" id="gitCredsSection"
+      style="margin-top: 1.5rem; border-left: 4px solid #38bdf8;">
       <div class="dashboard-header" style="flex-wrap: wrap; gap: 0.75rem;">
         <div>
           <h2>🔑 全局统一 Git 仓库认证配置</h2>
           <p class="subtitle">仅超级管理员可见。配置统一的代码仓库 HTTP/HTTPS 认证凭据，克隆、增量检测与拉取时自动注入，无需逐个仓库填写账号密码</p>
         </div>
         <div style="display: flex; align-items: center; gap: 0.5rem;">
-          <span id="gitCredsSourceBadge" class="badge" style="background: #334155; color: #e2e8f0; padding: 0.3rem 0.65rem; border-radius: 4px; font-size: 0.85rem;">未配置</span>
+          <span id="gitCredsSourceBadge" class="badge"
+            style="background: #334155; color: #e2e8f0; padding: 0.3rem 0.65rem; border-radius: 4px; font-size: 0.85rem;">未配置</span>
           <button type="button" id="refreshGitCredsBtn" class="btn btn-secondary">🔄 刷新配置</button>
         </div>
       </div>
 
       <form id="gitCredsForm" style="margin-top: 1rem;">
-        <div style="display: flex; align-items: center; gap: 1.5rem; flex-wrap: wrap; margin-bottom: 1rem; padding: 0.75rem 1rem; border-radius: 8px; background: var(--bg-secondary, #1e293b); border: 1px solid var(--border-color, #334155);">
-          <label style="display: inline-flex; align-items: center; gap: 0.5rem; cursor: pointer; font-weight: 600; margin: 0;">
+        <div
+          style="display: flex; align-items: center; gap: 1.5rem; flex-wrap: wrap; margin-bottom: 1rem; padding: 0.75rem 1rem; border-radius: 8px; background: var(--bg-secondary, #1e293b); border: 1px solid var(--border-color, #334155);">
+          <label
+            style="display: inline-flex; align-items: center; gap: 0.5rem; cursor: pointer; font-weight: 600; margin: 0;">
             <input type="checkbox" id="gitAuthEnabled" checked style="width: 16px; height: 16px;">
             启用全局统一 Git 认证
           </label>
-          <label style="display: inline-flex; align-items: center; gap: 0.5rem; cursor: pointer; margin: 0; font-size: 0.9rem; color: var(--text-secondary, #94a3b8);">
+          <label
+            style="display: inline-flex; align-items: center; gap: 0.5rem; cursor: pointer; margin: 0; font-size: 0.9rem; color: var(--text-secondary, #94a3b8);">
             <input type="checkbox" id="gitOverrideInline" checked style="width: 16px; height: 16px;">
             覆盖仓库地址中已包含的账号密码（推荐：统一凭据轮换后旧仓库同步生效）
           </label>
-          <label style="display: inline-flex; align-items: center; gap: 0.5rem; cursor: pointer; margin: 0; font-size: 0.9rem; color: var(--text-secondary, #94a3b8);">
+          <label
+            style="display: inline-flex; align-items: center; gap: 0.5rem; cursor: pointer; margin: 0; font-size: 0.9rem; color: var(--text-secondary, #94a3b8);">
             <input type="checkbox" id="gitSslNoVerify" style="width: 16px; height: 16px;">
             跳过 HTTPS SSL 证书校验（自签名仓库使用）
           </label>
@@ -518,7 +593,8 @@
         <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem;">
           <div class="form-group">
             <label for="gitAuthType">认证方式</label>
-            <select id="gitAuthType" style="width: 100%; padding: 0.5rem; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);">
+            <select id="gitAuthType"
+              style="width: 100%; padding: 0.5rem; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);">
               <option value="token">Access Token / OAuth2 Token (推荐)</option>
               <option value="password">用户名 + 密码</option>
             </select>
@@ -528,25 +604,33 @@
             <input type="text" id="gitHttpHost" placeholder="例如 gitlab.company.com（留空对所有 HTTP/HTTPS 仓库生效）">
           </div>
           <div class="form-group">
-            <label for="gitHttpUsername">统一用户名 <span id="gitUsernameHint" style="color:var(--text-secondary); font-weight:normal;">(Token 模式留空默认 oauth2)</span></label>
+            <label for="gitHttpUsername">统一用户名 <span id="gitUsernameHint"
+                style="color:var(--text-secondary); font-weight:normal;">(Token 模式留空默认 oauth2)</span></label>
             <input type="text" id="gitHttpUsername" autocomplete="off" placeholder="oauth2 或 git 服务账号">
           </div>
           <div class="form-group">
-            <label for="gitHttpSecret"><span id="gitSecretLabel">Access Token</span> <span id="gitSecretState" style="color:#10b981; font-weight:normal; font-size:0.85rem;"></span></label>
-            <input type="password" id="gitHttpSecret" autocomplete="new-password" placeholder="输入新的 Token 或密码（留空则保留当前已保存凭据）">
-            <label id="gitClearSecretWrap" style="display:none; align-items:center; gap:0.4rem; margin-top:0.35rem; font-size:0.82rem; color:#f87171; cursor:pointer;">
+            <label for="gitHttpSecret"><span id="gitSecretLabel">Access Token</span> <span id="gitSecretState"
+                style="color:#10b981; font-weight:normal; font-size:0.85rem;"></span></label>
+            <input type="password" id="gitHttpSecret" autocomplete="new-password"
+              placeholder="输入新的 Token 或密码（留空则保留当前已保存凭据）">
+            <label id="gitClearSecretWrap"
+              style="display:none; align-items:center; gap:0.4rem; margin-top:0.35rem; font-size:0.82rem; color:#f87171; cursor:pointer;">
               <input type="checkbox" id="gitClearSecret" style="width:14px; height:14px;">
               清除当前已保存的凭据
             </label>
           </div>
         </div>
 
-        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem; margin-top: 0.75rem; padding-top: 0.75rem; border-top: 1px solid var(--border-color, #334155);">
+        <div
+          style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem; margin-top: 0.75rem; padding-top: 0.75rem; border-top: 1px solid var(--border-color, #334155);">
           <div style="display: flex; align-items: center; gap: 0.5rem; flex: 1; min-width: 280px;">
-            <input type="text" id="gitTestUrl" placeholder="输入任意仓库 HTTP/HTTPS 地址测试认证，如 https://gitlab.company.com/team/repo.git" style="flex: 1;">
-            <button type="button" id="testGitCredsBtn" class="btn btn-secondary" style="white-space: nowrap;">🔌 测试连接</button>
+            <input type="text" id="gitTestUrl"
+              placeholder="输入任意仓库 HTTP/HTTPS 地址测试认证，如 https://gitlab.company.com/team/repo.git" style="flex: 1;">
+            <button type="button" id="testGitCredsBtn" class="btn btn-secondary" style="white-space: nowrap;">🔌
+              测试连接</button>
           </div>
-          <button type="submit" id="saveGitCredsBtn" class="btn btn-primary" style="white-space: nowrap;">💾 保存全局 Git 认证</button>
+          <button type="submit" id="saveGitCredsBtn" class="btn btn-primary" style="white-space: nowrap;">💾 保存全局 Git
+            认证</button>
         </div>
 
         <div id="gitCredsAlert" class="alert" style="display:none; margin-top: 0.75rem;"></div>
@@ -554,7 +638,8 @@
     </section>
 
     <!-- Super Admin Section 2: Storage Volumes & Migration Center -->
-    <section class="card super-admin-only" id="storageSection" style="margin-top: 1.5rem; border-left: 4px solid #8b5cf6;">
+    <section class="card super-admin-only" id="storageSection"
+      style="margin-top: 1.5rem; border-left: 4px solid #8b5cf6;">
       <div class="dashboard-header">
         <div>
           <h2>💽 多盘存储资源池与平滑迁移中心</h2>
@@ -568,20 +653,24 @@
       </div>
 
       <!-- Volume Cards Grid -->
-      <div id="volumesGrid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1rem; margin-top: 1rem;">
+      <div id="volumesGrid"
+        style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1rem; margin-top: 1rem;">
         <!-- Injected by JS -->
       </div>
 
       <!-- Rebalance Plan Modal / Preview Area -->
-      <div id="rebalancePlanArea" style="margin-top: 1rem; display:none; background: var(--bg-secondary); padding: 1rem; border-radius: 8px; border: 1px solid var(--border-color);">
+      <div id="rebalancePlanArea"
+        style="margin-top: 1rem; display:none; background: var(--bg-secondary); padding: 1rem; border-radius: 8px; border: 1px solid var(--border-color);">
         <h4 style="margin-bottom:0.5rem;">⚖️ 推荐存储迁移步骤 (贪心均衡计划):</h4>
-        <div id="rebalancePlanList" style="font-size:0.9rem; color:var(--text-secondary); margin-bottom: 0.75rem;"></div>
+        <div id="rebalancePlanList" style="font-size:0.9rem; color:var(--text-secondary); margin-bottom: 0.75rem;">
+        </div>
         <button id="applyRebalancePlanBtn" class="btn btn-primary btn-sm">🚀 确认并一键执行批量迁移</button>
       </div>
     </section>
 
     <!-- Super Admin Section: Business Domain Dictionary -->
-    <section class="card super-admin-only" id="domainDictSection" style="margin-top: 1.5rem; border-left: 4px solid #14b8a6;">
+    <section class="card super-admin-only" id="domainDictSection"
+      style="margin-top: 1.5rem; border-left: 4px solid #14b8a6;">
       <div class="dashboard-header">
         <div>
           <h2>🗂️ 业务域字典配置</h2>
@@ -594,19 +683,23 @@
       <div style="display:flex; gap:0.5rem; margin:1rem 0; flex-wrap:wrap; align-items:flex-end;">
         <div class="form-group" style="flex:0 0 180px;">
           <label for="newDomainName">业务域名称</label>
-          <input type="text" id="newDomainName" placeholder="例如：数字员工" style="width:100%; padding:0.4rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+          <input type="text" id="newDomainName" placeholder="例如：数字员工"
+            style="width:100%; padding:0.4rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
         </div>
         <div class="form-group" style="flex:0 0 120px;">
           <label for="newDomainCode">三字码（可选）</label>
-          <input type="text" id="newDomainCode" placeholder="例如：DEO" maxlength="12" style="width:100%; padding:0.4rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary); text-transform:uppercase;">
+          <input type="text" id="newDomainCode" placeholder="例如：DEO" maxlength="12"
+            style="width:100%; padding:0.4rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary); text-transform:uppercase;">
         </div>
         <div class="form-group" style="flex:1; min-width:200px;">
           <label for="newDomainDesc">说明（可选）</label>
-          <input type="text" id="newDomainDesc" placeholder="数字员工业务域" style="width:100%; padding:0.4rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+          <input type="text" id="newDomainDesc" placeholder="数字员工业务域"
+            style="width:100%; padding:0.4rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
         </div>
         <div class="form-group" style="flex:0 0 100px;">
           <label for="newDomainOrder">排序</label>
-          <input type="number" id="newDomainOrder" value="0" style="width:100%; padding:0.4rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+          <input type="number" id="newDomainOrder" value="0"
+            style="width:100%; padding:0.4rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
         </div>
         <button id="addDomainBtn" class="btn btn-primary">➕ 新增业务域</button>
       </div>
@@ -624,7 +717,9 @@
             </tr>
           </thead>
           <tbody>
-            <tr><td colspan="6" style="text-align:center; color:var(--text-secondary);">正在加载业务域字典...</td></tr>
+            <tr>
+              <td colspan="6" style="text-align:center; color:var(--text-secondary);">正在加载业务域字典...</td>
+            </tr>
           </tbody>
         </table>
       </div>
@@ -652,14 +747,17 @@
             </tr>
           </thead>
           <tbody>
-            <tr><td colspan="5" style="text-align:center; color:var(--text-secondary);">正在加载用户列表...</td></tr>
+            <tr>
+              <td colspan="5" style="text-align:center; color:var(--text-secondary);">正在加载用户列表...</td>
+            </tr>
           </tbody>
         </table>
       </div>
     </section>
 
     <!-- Super Admin Section 4: Log Disk Cleanup -->
-    <section class="card super-admin-only" id="logDiskSection" style="margin-top: 1.5rem; border-left: 4px solid #06b6d4;">
+    <section class="card super-admin-only" id="logDiskSection"
+      style="margin-top: 1.5rem; border-left: 4px solid #06b6d4;">
       <div class="dashboard-header">
         <div>
           <h2>🧹 独立日志盘管理与清理 (/data/disk_log)</h2>
@@ -668,7 +766,8 @@
         <button id="refreshLogStatsBtn" class="btn btn-secondary">🔄 刷新日志占用</button>
       </div>
 
-      <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem; margin-top: 1rem; background: var(--bg-secondary); padding: 1rem; border-radius: 8px;">
+      <div
+        style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem; margin-top: 1rem; background: var(--bg-secondary); padding: 1rem; border-radius: 8px;">
         <div>
           <div style="font-size:0.85rem; color:var(--text-secondary);">日志盘当前占用与文件数</div>
           <div id="logDiskStatsText" style="font-size:1.1rem; font-weight:bold; margin-top:0.25rem;">
@@ -677,7 +776,8 @@
         </div>
         <div style="display:flex; gap: 0.75rem; align-items: center;">
           <label style="font-size:0.9rem;">清理保留天数:</label>
-          <input type="number" id="cleanupDaysInput" value="7" min="1" max="90" style="width: 70px; padding: 0.3rem 0.5rem;">
+          <input type="number" id="cleanupDaysInput" value="7" min="1" max="90"
+            style="width: 70px; padding: 0.3rem 0.5rem;">
           <button id="cleanupLogsBtn" class="btn btn-danger btn-sm">🗑️ 一键安全清理</button>
         </div>
       </div>
@@ -693,7 +793,8 @@
       </div>
       <div class="modal-body">
         <div id="logModalMeta" class="repo-meta" style="margin-bottom:0.75rem;"></div>
-        <pre id="logModalContent" style="background:#0f172a; padding:1rem; border-radius:8px; color:#f8fafc; font-size:0.85rem; max-height:360px; overflow:auto; white-space:pre-wrap; word-break:break-all; font-family:monospace;"></pre>
+        <pre id="logModalContent"
+          style="background:#0f172a; padding:1rem; border-radius:8px; color:#f8fafc; font-size:0.85rem; max-height:360px; overflow:auto; white-space:pre-wrap; word-break:break-all; font-family:monospace;"></pre>
       </div>
     </div>
   </div>
@@ -724,17 +825,21 @@
           </div>
           <div style="display: grid; grid-template-columns: 2fr 1fr; gap: 1rem;">
             <div class="form-group">
-              <label for="editRepoBusinessDomain">所属业务域 <span style="color:var(--text-secondary); font-weight:normal;">(必填)</span></label>
+              <label for="editRepoBusinessDomain">所属业务域 <span
+                  style="color:var(--text-secondary); font-weight:normal;">(必填)</span></label>
               <div style="display: flex; gap: 0.5rem;">
-                <select id="editRepoBusinessDomain" required style="flex: 1; padding: 0.5rem; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);">
+                <select id="editRepoBusinessDomain" required
+                  style="flex: 1; padding: 0.5rem; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);">
                   <option value="" disabled selected>-- 请选择业务域 --</option>
                 </select>
-                <input type="text" id="editCustomBusinessDomain" placeholder="输入自定义业务域" style="flex: 1; display: none; padding: 0.5rem; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);">
+                <input type="text" id="editCustomBusinessDomain" placeholder="输入自定义业务域"
+                  style="flex: 1; display: none; padding: 0.5rem; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);">
               </div>
             </div>
             <div class="form-group">
               <label for="editRepoTier">核心等级 (Tier)</label>
-              <select id="editRepoTier" style="width: 100%; padding: 0.5rem; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);">
+              <select id="editRepoTier"
+                style="width: 100%; padding: 0.5rem; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);">
                 <option value="A">A 级 (核心高优)</option>
                 <option value="B">B 级 (普通微服务)</option>
                 <option value="C">C 级 (边缘/低频)</option>
@@ -784,11 +889,13 @@
           <div style="display: grid; grid-template-columns: 1fr 1fr 2fr; gap: 1rem;">
             <div class="form-group">
               <label for="projTriCode">业务三字码 (MCP 查询 Key)</label>
-              <input type="text" id="projTriCode" placeholder="DEO (可选)" maxlength="12" style="text-transform:uppercase;">
+              <input type="text" id="projTriCode" placeholder="DEO (可选)" maxlength="12"
+                style="text-transform:uppercase;">
             </div>
             <div class="form-group">
               <label for="projBusinessDomain">所属业务域</label>
-              <select id="projBusinessDomain" required style="width: 100%; padding: 0.5rem; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);">
+              <select id="projBusinessDomain" required
+                style="width: 100%; padding: 0.5rem; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);">
                 <!-- Injected by JS based on user's authorized domains -->
               </select>
             </div>
@@ -800,7 +907,8 @@
           <div style="display: grid; grid-template-columns: 1fr 1fr 1.5fr 1fr; gap: 0.75rem;">
             <div class="form-group">
               <label for="projWorkspaceMode">工作区模式</label>
-              <select id="projWorkspaceMode" style="width: 100%; padding: 0.5rem; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);">
+              <select id="projWorkspaceMode"
+                style="width: 100%; padding: 0.5rem; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);">
                 <option value="">跟随全局默认 (digest)</option>
                 <option value="digest">digest（二级摘要聚合）</option>
                 <option value="symlink">symlink（源码软链）</option>
@@ -808,7 +916,8 @@
             </div>
             <div class="form-group">
               <label for="projVisibility">可见性与权限</label>
-              <select id="projVisibility" style="width: 100%; padding: 0.5rem; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);">
+              <select id="projVisibility"
+                style="width: 100%; padding: 0.5rem; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);">
                 <option value="public">public（全员可见）</option>
                 <option value="domain">domain（仅授权域可见）</option>
                 <option value="private">private（仅管理员）</option>
@@ -825,7 +934,9 @@
           </div>
           <div class="form-group">
             <label for="projCustomPrompt">项目级 AI 聚合提示词 (写入 openwiki/INSTRUCTIONS.md)</label>
-            <textarea id="projCustomPrompt" rows="2" style="width: 100%; padding: 0.45rem; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary); font-family: monospace; font-size: 0.85rem;" placeholder="例如：重点梳理资金清算链路、幂等性设计及跨服务超时兜底策略..."></textarea>
+            <textarea id="projCustomPrompt" rows="2"
+              style="width: 100%; padding: 0.45rem; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary); font-family: monospace; font-size: 0.85rem;"
+              placeholder="例如：重点梳理资金清算链路、幂等性设计及跨服务超时兜底策略..."></textarea>
           </div>
           <div class="form-group">
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem;">
@@ -836,15 +947,19 @@
                 <button type="button" id="projArchMDClearBtn" class="btn btn-secondary btn-sm">🗑️ 清空</button>
               </div>
             </div>
-            <textarea id="projArchitectureMD" rows="10" style="width: 100%; padding: 0.5rem; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary); font-family: monospace; font-size: 0.85rem;" placeholder="# 系统架构
+            <textarea id="projArchitectureMD" rows="10"
+              style="width: 100%; padding: 0.5rem; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary); font-family: monospace; font-size: 0.85rem;"
+              placeholder="# 系统架构
 
 ## 各服务职责与调用关系
 ..."></textarea>
-            <small id="projArchMDFileHint">由域管理员维护，描述各底层仓库的作用与调用关系。构建时写入 _project_hub/openwiki/architecture.md 供聚合 Wiki 引用。可上传 .md 文件自动填充。</small>
+            <small id="projArchMDFileHint">由域管理员维护，描述各底层仓库的作用与调用关系。构建时写入 _project_hub/openwiki/architecture.md 供聚合 Wiki
+              引用。可上传 .md 文件自动填充。</small>
           </div>
           <div class="form-group">
             <label>编排微服务子仓 (勾选组合进本虚拟项目的仓库并分配角色):</label>
-            <div id="projReposPicker" style="max-height: 220px; overflow-y: auto; border: 1px solid var(--border-color); border-radius: 6px; padding: 0.5rem; background: var(--bg-secondary);">
+            <div id="projReposPicker"
+              style="max-height: 220px; overflow-y: auto; border: 1px solid var(--border-color); border-radius: 6px; padding: 0.5rem; background: var(--bg-secondary);">
               <!-- Injected by JS -->
             </div>
           </div>
@@ -891,15 +1006,18 @@
 
           <div class="form-group">
             <label for="batchDataInput">
-              粘贴 CSV 或 JSON 数据 
+              粘贴 CSV 或 JSON 数据
               <span style="font-weight:normal; color:var(--text-secondary); font-size:0.85rem;">
-                (支持 CSV 表头: <code>id,name,git_url,branch,tier,business_domain,last_release_at[,tri_code]</code> 或 JSON 数组；也自动从仓库路径提取三字码如 <code>bxbank/DEO/...</code>)
+                (支持 CSV 表头: <code>id,name,git_url,branch,tier,business_domain,last_release_at[,tri_code]</code> 或 JSON
+                数组；也自动从仓库路径提取三字码如 <code>bxbank/DEO/...</code>)
               </span>
             </label>
             <textarea id="batchDataInput" rows="10" placeholder="id,name,git_url,branch,tier,business_domain,last_release_at,tri_code
 xone-auth,数字员工鉴权,https://git.bank.local/bxbank/DEO/xone-auth.git,master,A,数字员工,2025-11-20,DEO
 xone-task,数字员工调度,https://git.bank.local/bxbank/DEO/xone-task.git,master,A,数字员工,2025-10-15,DEO
-credit-audit,信贷风控审批,https://github.com/bank/credit-audit.git,master,B,CFN-信贷中台,2025-08-01,CFN" style="width: 100%; font-family: monospace; font-size: 0.85rem; padding: 0.75rem; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary); resize: vertical;" required></textarea>
+credit-audit,信贷风控审批,https://github.com/bank/credit-audit.git,master,B,CFN-信贷中台,2025-08-01,CFN"
+              style="width: 100%; font-family: monospace; font-size: 0.85rem; padding: 0.75rem; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary); resize: vertical;"
+              required></textarea>
           </div>
 
           <div id="batchAlert" class="alert" style="display:none;"></div>
@@ -921,7 +1039,8 @@ credit-audit,信贷风控审批,https://github.com/bank/credit-audit.git,master,
       </div>
       <div class="modal-body">
         <!-- Overview summary banner -->
-        <div style="background: var(--bg-secondary); padding: 1rem; border-radius: 8px; border: 1px solid var(--border-color); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem; margin-bottom: 1rem;">
+        <div
+          style="background: var(--bg-secondary); padding: 1rem; border-radius: 8px; border: 1px solid var(--border-color); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem; margin-bottom: 1rem;">
           <div>
             <div style="font-size:0.85rem; color:var(--text-secondary);">项目根目录</div>
             <code id="linksModalLocalPath" style="font-size:0.9rem;">-</code>
@@ -973,7 +1092,8 @@ credit-audit,信贷风控审批,https://github.com/bank/credit-audit.git,master,
           </div>
           <div class="form-group">
             <label for="userModalRole">分配系统角色:</label>
-            <select id="userModalRole" style="width: 100%; padding: 0.5rem; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);">
+            <select id="userModalRole"
+              style="width: 100%; padding: 0.5rem; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);">
               <option value="user">普通用户 (user) - 仅只读访问公开 Wiki 与 AI 问答</option>
               <option value="group_leader">开发组长 (group_leader) - 授权业务域内编排微服务项目与软链巡检</option>
               <option value="super_admin">超级管理员 (super_admin) - 全量运维管控与算力限流</option>
@@ -1010,13 +1130,17 @@ credit-audit,信贷风控审批,https://github.com/bank/credit-audit.git,master,
         <form id="addVolumeForm">
           <div class="form-group">
             <label for="volumeIdInput">存储卷唯一标识 (Volume ID) *</label>
-            <input type="text" id="volumeIdInput" placeholder="例如: disk0 (主盘) 或 vol1, vol2 (扩展盘)" required style="width:100%; padding:0.5rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
-            <small style="color:var(--text-secondary); display:block; margin-top:4px;">建议主盘命名为 disk0，扩展数据盘命名为 vol1..volN</small>
+            <input type="text" id="volumeIdInput" placeholder="例如: disk0 (主盘) 或 vol1, vol2 (扩展盘)" required
+              style="width:100%; padding:0.5rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+            <small style="color:var(--text-secondary); display:block; margin-top:4px;">建议主盘命名为 disk0，扩展数据盘命名为
+              vol1..volN</small>
           </div>
           <div class="form-group" style="margin-top:1rem;">
             <label for="volumeMountPointInput">挂载路径 (Mount Point) *</label>
-            <input type="text" id="volumeMountPointInput" placeholder="例如: /data/openwiki 或 /mnt/disk1" required style="width:100%; padding:0.5rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
-            <small style="color:var(--text-secondary); display:block; margin-top:4px;">⚠️ 必须是 Docker 容器内已挂载的真实路径，保存后系统将立即自动探测水位</small>
+            <input type="text" id="volumeMountPointInput" placeholder="例如: /data/openwiki 或 /mnt/disk1" required
+              style="width:100%; padding:0.5rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+            <small style="color:var(--text-secondary); display:block; margin-top:4px;">⚠️ 必须是 Docker
+              容器内已挂载的真实路径，保存后系统将立即自动探测水位</small>
           </div>
           <div id="volumeAlert" class="alert" style="display:none; margin-top:1rem;"></div>
           <div style="display:flex; justify-content:flex-end; gap:0.5rem; margin-top:1.5rem;">
@@ -1036,11 +1160,15 @@ credit-audit,信贷风控审批,https://github.com/bank/credit-audit.git,master,
         <button id="closeCustomWikiModalBtn" class="btn-close">&times;</button>
       </div>
       <div class="modal-body">
-        <div style="display:flex; gap:0.5rem; margin-bottom:1rem; border-bottom:1px solid var(--border-color); padding-bottom:0.75rem; flex-wrap:wrap;">
-          <button type="button" class="btn btn-primary btn-sm cw-tab-btn" data-tab="instructions">📜 生成规范 (INSTRUCTIONS.md)</button>
+        <div
+          style="display:flex; gap:0.5rem; margin-bottom:1rem; border-bottom:1px solid var(--border-color); padding-bottom:0.75rem; flex-wrap:wrap;">
+          <button type="button" class="btn btn-primary btn-sm cw-tab-btn" data-tab="instructions">📜 生成规范
+            (INSTRUCTIONS.md)</button>
           <button type="button" class="btn btn-secondary btn-sm cw-tab-btn" data-tab="ai_dynamic">🤖 自定义 AI 专题页</button>
-          <button type="button" class="btn btn-secondary btn-sm cw-tab-btn" data-tab="human_static">🛡️ 人工静态知识页 (AI 只读)</button>
-          <button type="button" class="btn btn-secondary btn-sm cw-tab-btn" data-tab="scope">🎯 范围体检 (.openwikiignore)</button>
+          <button type="button" class="btn btn-secondary btn-sm cw-tab-btn" data-tab="human_static">🛡️ 人工静态知识页 (AI
+            只读)</button>
+          <button type="button" class="btn btn-secondary btn-sm cw-tab-btn" data-tab="scope">🎯 范围体检
+            (.openwikiignore)</button>
         </div>
 
         <div id="customWikiAlert" class="alert" style="display:none; margin-bottom:0.75rem;"></div>
@@ -1048,10 +1176,12 @@ credit-audit,信贷风控审批,https://github.com/bank/credit-audit.git,master,
         <!-- Tab 1: INSTRUCTIONS.md -->
         <div id="cwTabInstructions" class="cw-tab-panel">
           <p style="color:var(--text-secondary); font-size:0.875rem; margin-bottom:0.5rem;">
-            仓库级生成规范会自动写入 <code>openwiki/INSTRUCTIONS.md</code>，每次 <code>--init</code> / <code>--update</code> 均会被保留并注入规划器。
+            仓库级生成规范会自动写入 <code>openwiki/INSTRUCTIONS.md</code>，每次 <code>--init</code> / <code>--update</code>
+            均会被保留并注入规划器。
           </p>
           <div id="cwTemplateButtons" style="display:flex; gap:0.5rem; flex-wrap:wrap; margin-bottom:0.75rem;"></div>
-          <textarea id="cwInstructionsInput" rows="10" placeholder="输入针对该代码仓的业务背景、核心链路关注点、术语口径与敏感信息脱敏要求..." style="width:100%; padding:0.65rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary); font-family:monospace;"></textarea>
+          <textarea id="cwInstructionsInput" rows="10" placeholder="输入针对该代码仓的业务背景、核心链路关注点、术语口径与敏感信息脱敏要求..."
+            style="width:100%; padding:0.65rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary); font-family:monospace;"></textarea>
           <div style="display:flex; justify-content:flex-end; margin-top:0.75rem;">
             <button type="button" id="saveCwInstructionsBtn" class="btn btn-primary">💾 保存并同步 INSTRUCTIONS.md</button>
           </div>
@@ -1063,12 +1193,17 @@ credit-audit,信贷风控审批,https://github.com/bank/credit-audit.git,master,
             基于 v0.9.0 Scoped Update 定向生成单页并自动纳入 <code>.claims/</code> 每日增量保鲜，不触碰无关页面。
           </p>
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.5rem; margin-bottom:0.5rem;">
-            <input type="text" id="cwAiPathInput" placeholder="页面路径，如 workflows/clearing.md" style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
-            <input type="text" id="cwAiTitleInput" placeholder="专题标题，如 资金清结算链路" style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+            <input type="text" id="cwAiPathInput" placeholder="页面路径，如 workflows/clearing.md"
+              style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+            <input type="text" id="cwAiTitleInput" placeholder="专题标题，如 资金清结算链路"
+              style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
           </div>
-          <input type="text" id="cwAiSeedsInput" placeholder="关注代码目录（逗号分隔，可选），如 src/clearing/, src/reconcile/" style="width:100%; padding:0.45rem; margin-bottom:0.5rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
-          <textarea id="cwAiPromptInput" rows="3" placeholder="撰写要求与重点问题..." style="width:100%; padding:0.5rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);"></textarea>
-          <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin:0.5rem 0 1rem; flex-wrap:wrap;">
+          <input type="text" id="cwAiSeedsInput" placeholder="关注代码目录（逗号分隔，可选），如 src/clearing/, src/reconcile/"
+            style="width:100%; padding:0.45rem; margin-bottom:0.5rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+          <textarea id="cwAiPromptInput" rows="3" placeholder="撰写要求与重点问题..."
+            style="width:100%; padding:0.5rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);"></textarea>
+          <div
+            style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin:0.5rem 0 1rem; flex-wrap:wrap;">
             <button type="button" id="recommendCwAiBtn" class="btn btn-secondary btn-sm">✨ 智能推荐专题页</button>
             <button type="button" id="addCwAiPageBtn" class="btn btn-primary btn-sm">➕ 保存自定义 AI 专题页</button>
           </div>
@@ -1082,12 +1217,17 @@ credit-audit,信贷风控审批,https://github.com/bank/credit-audit.git,master,
             人工权威文档写入 <code>openwiki/knowledge/</code>，受引擎级 AI 只读红线保护（<code>--init</code> 不丢失），保存即走 0-Token 秒级发布。
           </p>
           <div style="display:grid; grid-template-columns:1fr 1fr 120px 100px; gap:0.5rem; margin-bottom:0.5rem;">
-            <input type="text" id="cwHumanPathInput" placeholder="相对路径，如 ops/runbook.md" style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
-            <input type="text" id="cwHumanTitleInput" placeholder="文档标题" style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
-            <input type="text" id="cwHumanOwnerInput" placeholder="责任人" style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
-            <input type="number" id="cwHumanCycleInput" value="90" min="1" placeholder="复核天数" style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+            <input type="text" id="cwHumanPathInput" placeholder="相对路径，如 ops/runbook.md"
+              style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+            <input type="text" id="cwHumanTitleInput" placeholder="文档标题"
+              style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+            <input type="text" id="cwHumanOwnerInput" placeholder="责任人"
+              style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+            <input type="number" id="cwHumanCycleInput" value="90" min="1" placeholder="复核天数"
+              style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
           </div>
-          <textarea id="cwHumanContentInput" rows="6" placeholder="# 标题&#10;&#10;在此编写 Markdown 正文..." style="width:100%; padding:0.5rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary); font-family:monospace;"></textarea>
+          <textarea id="cwHumanContentInput" rows="6" placeholder="# 标题&#10;&#10;在此编写 Markdown 正文..."
+            style="width:100%; padding:0.5rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary); font-family:monospace;"></textarea>
           <div style="display:flex; justify-content:flex-end; margin:0.5rem 0 1rem;">
             <button type="button" id="addCwHumanPageBtn" class="btn btn-primary btn-sm">💾 保存人工静态页</button>
           </div>
@@ -1096,14 +1236,19 @@ credit-audit,信贷风控审批,https://github.com/bank/credit-audit.git,master,
 
         <!-- Tab 4: Scope Inspector (.openwikiignore) -->
         <div id="cwTabScope" class="cw-tab-panel" style="display:none;">
-          <div id="cwScopeSummary" style="font-size:0.875rem; margin-bottom:0.75rem; color:var(--text-secondary);">正在扫描仓库文件范围...</div>
+          <div id="cwScopeSummary" style="font-size:0.875rem; margin-bottom:0.75rem; color:var(--text-secondary);">
+            正在扫描仓库文件范围...</div>
           <div style="display:flex; gap:0.4rem; flex-wrap:wrap; margin-bottom:0.5rem;">
-            <button type="button" class="btn btn-secondary btn-sm cw-ignore-preset" data-pat="node_modules/">+ node_modules/</button>
-            <button type="button" class="btn btn-secondary btn-sm cw-ignore-preset" data-pat="vendor/">+ vendor/</button>
+            <button type="button" class="btn btn-secondary btn-sm cw-ignore-preset" data-pat="node_modules/">+
+              node_modules/</button>
+            <button type="button" class="btn btn-secondary btn-sm cw-ignore-preset" data-pat="vendor/">+
+              vendor/</button>
             <button type="button" class="btn btn-secondary btn-sm cw-ignore-preset" data-pat="dist/">+ dist/</button>
             <button type="button" class="btn btn-secondary btn-sm cw-ignore-preset" data-pat="test/">+ test/</button>
           </div>
-          <textarea id="cwIgnoreInput" rows="7" placeholder="每行一个排除目录或扩展名，例如：&#10;node_modules/&#10;vendor/&#10;*.min.js" style="width:100%; padding:0.5rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary); font-family:monospace;"></textarea>
+          <textarea id="cwIgnoreInput" rows="7"
+            placeholder="每行一个排除目录或扩展名，例如：&#10;node_modules/&#10;vendor/&#10;*.min.js"
+            style="width:100%; padding:0.5rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary); font-family:monospace;"></textarea>
           <div style="display:flex; justify-content:flex-end; margin-top:0.75rem;">
             <button type="button" id="saveCwScopeBtn" class="btn btn-primary btn-sm">💾 保存 .openwikiignore 并重算</button>
           </div>
@@ -1122,12 +1267,18 @@ credit-audit,信贷风控审批,https://github.com/bank/credit-audit.git,master,
       <div class="modal-body">
         <div id="projKnowledgeAlert" class="alert" style="display:none; margin-bottom:0.75rem;"></div>
         <div style="display:grid; grid-template-columns:1fr 1fr 120px 100px; gap:0.5rem; margin-bottom:0.5rem;">
-          <input type="text" id="pkDocPath" placeholder="相对路径，如 domain-glossary.md" style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
-          <input type="text" id="pkDocTitle" placeholder="文档标题" style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
-          <input type="text" id="pkDocOwner" placeholder="责任人" style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
-          <input type="number" id="pkDocCycle" value="90" min="1" placeholder="复核天数" style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+          <input type="text" id="pkDocPath" placeholder="相对路径，如 domain-glossary.md"
+            style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+          <input type="text" id="pkDocTitle" placeholder="文档标题"
+            style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+          <input type="text" id="pkDocOwner" placeholder="责任人"
+            style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+          <input type="number" id="pkDocCycle" value="90" min="1" placeholder="复核天数"
+            style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
         </div>
-        <textarea id="pkDocContent" rows="5" placeholder="# 业务术语表 / 架构规范&#10;&#10;保存后自动写入 openwiki/knowledge/ 并走 0-Token 秒级发布..." style="width:100%; padding:0.5rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary); font-family:monospace;"></textarea>
+        <textarea id="pkDocContent" rows="5"
+          placeholder="# 业务术语表 / 架构规范&#10;&#10;保存后自动写入 openwiki/knowledge/ 并走 0-Token 秒级发布..."
+          style="width:100%; padding:0.5rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary); font-family:monospace;"></textarea>
         <div style="display:flex; justify-content:flex-end; margin:0.5rem 0 1rem;">
           <button type="button" id="saveProjKnowledgeBtn" class="btn btn-primary btn-sm">💾 保存并 0-Token 发布</button>
         </div>
@@ -1140,4 +1291,5 @@ credit-audit,信贷风控审批,https://github.com/bank/credit-audit.git,master,
   <script src="js/api.js?v=20261111c"></script>
   <script src="js/admin.js?v=20261117a"></script>
 </body>
+
 </html>

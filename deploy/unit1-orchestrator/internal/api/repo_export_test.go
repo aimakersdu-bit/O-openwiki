@@ -38,3 +38,4 @@ func TestWriteWikiZipExcludesClaimsHiddenAndSymlinks(t *testing.T) {
 		t.Fatalf("must exclude .claims and symlinks, got %+v", names)
 	}
 }
+

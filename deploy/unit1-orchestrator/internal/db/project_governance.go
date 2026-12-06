@@ -236,3 +236,4 @@ func (db *DB) ListDirtyProjects() ([]Project, error) {
 	}
 	return projects, rows.Err()
 }
+

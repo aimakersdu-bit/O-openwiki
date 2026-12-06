@@ -169,3 +169,4 @@ func (s *Server) authorizeProject(ctx context.Context, proj *db.Project) bool {
 	}
 	return AuthorizeProjectAccess(caller, proj)
 }
+

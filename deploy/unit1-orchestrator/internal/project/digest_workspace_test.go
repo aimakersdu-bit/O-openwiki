@@ -174,3 +174,4 @@ func TestComputeDigestHashChangesOnlyOnDigestInputs(t *testing.T) {
 		t.Fatalf("digest hash should change when member openwiki/*.md changes")
 	}
 }
+
