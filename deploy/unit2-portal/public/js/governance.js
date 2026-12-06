@@ -103,7 +103,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   });
 
-  function renderScopeTargets() {
+  function renderScopeTargets(preferredScopeId = '') {
     if (!scopeTargetEl) return;
     const st = scopeTypeEl?.value || 'global';
     if (st === 'global') {
@@ -118,6 +118,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     scopeTargetEl.innerHTML = items.length
       ? items.map(it => `<option value="${API.escapeHTML(it.id)}">${API.escapeHTML(it.name || it.id)} (${API.escapeHTML(it.id)})</option>`).join('')
       : '<option value="">暂无可用目标</option>';
+    if (typeof preferredScopeId === 'string' && preferredScopeId) {
+      scopeTargetEl.value = preferredScopeId;
+    }
     updateRoleAwareUI();
     loadStaticDocs();
   }
@@ -491,6 +494,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       const res = await API.confirmStaticReviewTask(selectedReviewTask.id);
       showAlert(`✅ 已确认保鲜 (last_reviewed_at: ${res.last_reviewed_at || '-'})！`);
       selectedReviewTask = null;
+      selectedReviewDoc = null;
+      if (reviewDetailEl) reviewDetailEl.style.display = 'none';
+      if (reviewEmptyEl) reviewEmptyEl.style.display = 'block';
       await loadReviewTasks();
       await loadStaticDocs();
     } catch (err) {
@@ -526,11 +532,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     switchTab('assets');
     if (scopeTypeEl) scopeTypeEl.value = selectedReviewDoc.scope_type || 'global';
-    renderScopeTargets();
-    if (scopeTargetEl && selectedReviewDoc.scope_type !== 'global') {
-      scopeTargetEl.value = selectedReviewDoc.scope_id;
-    }
-    updateRoleAwareUI();
+    renderScopeTargets(selectedReviewDoc.scope_id);
     await loadDocIntoEditor(selectedReviewDoc.scope_type, selectedReviewDoc.scope_id, selectedReviewDoc.rel_path);
     showAlert('已将文档载入编辑器，修订后点击发布即可更新静态仓');
   });
