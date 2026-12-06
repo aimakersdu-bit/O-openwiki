@@ -2742,11 +2742,32 @@ document.addEventListener('DOMContentLoaded', async () => {
     const map = {
       instructions: document.getElementById('cwTabInstructions'),
       ai_dynamic: document.getElementById('cwTabAiDynamic'),
-      human_static: document.getElementById('cwTabHumanStatic')
+      human_static: document.getElementById('cwTabHumanStatic'),
+      scope: document.getElementById('cwTabScope')
     };
     Object.entries(map).forEach(([k, el]) => {
       if (el) el.style.display = k === tabName ? 'block' : 'none';
     });
+    if (tabName === 'scope' && currentCustomWikiRepoId) {
+      loadCustomWikiScope(currentCustomWikiRepoId);
+    }
+  }
+
+  async function loadCustomWikiScope(repoId) {
+    const sumEl = document.getElementById('cwScopeSummary');
+    const txtEl = document.getElementById('cwIgnoreInput');
+    if (sumEl) sumEl.textContent = '正在扫描仓库文件范围...';
+    try {
+      const rep = await API.getRepoScope(repoId);
+      if (txtEl) txtEl.value = rep.ignore_content || '';
+      if (sumEl) {
+        const warn = rep.exceeds_recommended_limit ? ' <span class="badge badge-danger">⚠️ 超出 10,000 文件推荐上限</span>' : ' <span class="badge badge-success">✅ 范围健康</span>';
+        const trunc = rep.truncated ? '（已达 50k 扫描上限截断）' : '';
+        sumEl.innerHTML = `纳管源码文件: <strong>${rep.included_files}</strong>${trunc} · 已排除目录: <strong>${rep.excluded_dirs}</strong>${warn}`;
+      }
+    } catch (err) {
+      if (sumEl) sumEl.textContent = '扫描失败: ' + err.message;
+    }
   }
 
   document.querySelectorAll('.cw-tab-btn').forEach(b => {
@@ -2886,6 +2907,62 @@ document.addEventListener('DOMContentLoaded', async () => {
       try {
         await API.saveRepoInstructions(currentCustomWikiRepoId, val);
         showCustomWikiAlert('生成规范已保存并同步至 openwiki/INSTRUCTIONS.md！', 'success');
+      } catch (err) {
+        showCustomWikiAlert(err.message, 'error');
+      }
+    });
+  }
+
+  const recommendCwBtn = document.getElementById('recommendCwAiBtn');
+  if (recommendCwBtn) {
+    recommendCwBtn.addEventListener('click', async () => {
+      if (!currentCustomWikiRepoId) return;
+      const box = document.getElementById('cwRecommendBox');
+      try {
+        const res = await API.recommendCustomPages(currentCustomWikiRepoId);
+        const recs = res.recommendations || [];
+        if (!box) return;
+        box.style.display = 'block';
+        box.innerHTML = recs.map((r, idx) => `<div style="display:flex; justify-content:space-between; align-items:center; padding:0.45rem; border:1px solid var(--border-color); border-radius:6px; margin-bottom:0.35rem; font-size:0.82rem;">
+          <div><strong>${API.escapeHTML(r.title)}</strong> <code>${API.escapeHTML(r.doc_path)}</code> · <span style="color:var(--text-secondary);">${API.escapeHTML((r.seed_paths || []).join(', '))}</span></div>
+          <button type="button" class="btn btn-primary btn-sm cw-apply-rec-btn" data-idx="${idx}">导入</button>
+        </div>`).join('');
+        box.querySelectorAll('.cw-apply-rec-btn').forEach(b => {
+          b.addEventListener('click', async () => {
+            const r = recs[parseInt(b.getAttribute('data-idx'), 10)];
+            await API.saveRepoCustomPage(currentCustomWikiRepoId, { doc_path: r.doc_path, title: r.title, kind: 'ai_dynamic', seed_paths: r.seed_paths, prompt: r.prompt });
+            showCustomWikiAlert(`已导入推荐专题 [${r.title}]`, 'success');
+            await renderCustomWikiPages(currentCustomWikiRepoId);
+          });
+        });
+      } catch (err) {
+        showCustomWikiAlert(err.message, 'error');
+      }
+    });
+  }
+
+  document.querySelectorAll('.cw-ignore-preset').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const txtEl = document.getElementById('cwIgnoreInput');
+      const pat = btn.getAttribute('data-pat') || '';
+      if (!txtEl || !pat) return;
+      const lines = txtEl.value.split('\n').map(s => s.trim()).filter(Boolean);
+      if (!lines.includes(pat)) {
+        lines.push(pat);
+        txtEl.value = lines.join('\n') + '\n';
+      }
+    });
+  });
+
+  const saveCwScopeBtn = document.getElementById('saveCwScopeBtn');
+  if (saveCwScopeBtn) {
+    saveCwScopeBtn.addEventListener('click', async () => {
+      if (!currentCustomWikiRepoId) return;
+      const txtEl = document.getElementById('cwIgnoreInput');
+      try {
+        await API.updateRepoScope(currentCustomWikiRepoId, txtEl ? txtEl.value : '');
+        showCustomWikiAlert('.openwikiignore 已保存并重新统计范围！', 'success');
+        await loadCustomWikiScope(currentCustomWikiRepoId);
       } catch (err) {
         showCustomWikiAlert(err.message, 'error');
       }

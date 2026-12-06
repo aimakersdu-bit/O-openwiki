@@ -632,5 +632,42 @@ window.API = {
     });
     if (!res.ok) throw new Error('吊销 MCP Token 失败 (' + res.status + ')');
     return await res.json();
+  },
+
+  // Plan 5: Global CJK Search, Scope Inspector, Recommender & Export
+  async searchGlobalWiki(query, limit = 12) {
+    const res = await fetch(`/api/search?q=${encodeURIComponent(query)}&limit=${encodeURIComponent(limit)}`);
+    if (!res.ok) throw new Error('全局检索失败 (' + res.status + ')');
+    return await res.json();
+  },
+
+  async getRepoScope(repoId) {
+    const res = await fetch(`/api/repos/scope?repo_id=${encodeURIComponent(repoId)}`);
+    if (!res.ok) throw new Error('获取仓库范围体检失败 (' + res.status + ')');
+    return await res.json();
+  },
+
+  async updateRepoScope(repoId, ignoreContent) {
+    const res = await fetch(`/api/repos/scope?repo_id=${encodeURIComponent(repoId)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ignore_content: ignoreContent })
+    });
+    if (!res.ok) throw new Error('保存 .openwikiignore 失败 (' + res.status + ')');
+    return await res.json();
+  },
+
+  async recommendCustomPages(repoId) {
+    const res = await fetch(`/api/repos/custom-pages/recommend?repo_id=${encodeURIComponent(repoId)}`, {
+      method: 'POST'
+    });
+    if (!res.ok) throw new Error('获取专题推荐失败 (' + res.status + ')');
+    return await res.json();
+  },
+
+  getWikiExportURL(kind, id) {
+    return kind === 'project'
+      ? `/api/repos/export-wiki?project_id=${encodeURIComponent(id)}`
+      : `/api/repos/export-wiki?repo_id=${encodeURIComponent(id)}`;
   }
 };

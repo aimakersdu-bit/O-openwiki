@@ -1035,10 +1035,11 @@ credit-audit,信贷风控审批,https://github.com/bank/credit-audit.git,master,
         <button id="closeCustomWikiModalBtn" class="btn-close">&times;</button>
       </div>
       <div class="modal-body">
-        <div style="display:flex; gap:0.5rem; margin-bottom:1rem; border-bottom:1px solid var(--border-color); padding-bottom:0.75rem;">
+        <div style="display:flex; gap:0.5rem; margin-bottom:1rem; border-bottom:1px solid var(--border-color); padding-bottom:0.75rem; flex-wrap:wrap;">
           <button type="button" class="btn btn-primary btn-sm cw-tab-btn" data-tab="instructions">📜 生成规范 (INSTRUCTIONS.md)</button>
           <button type="button" class="btn btn-secondary btn-sm cw-tab-btn" data-tab="ai_dynamic">🤖 自定义 AI 专题页</button>
           <button type="button" class="btn btn-secondary btn-sm cw-tab-btn" data-tab="human_static">🛡️ 人工静态知识页 (AI 只读)</button>
+          <button type="button" class="btn btn-secondary btn-sm cw-tab-btn" data-tab="scope">🎯 范围体检 (.openwikiignore)</button>
         </div>
 
         <div id="customWikiAlert" class="alert" style="display:none; margin-bottom:0.75rem;"></div>
@@ -1066,9 +1067,11 @@ credit-audit,信贷风控审批,https://github.com/bank/credit-audit.git,master,
           </div>
           <input type="text" id="cwAiSeedsInput" placeholder="关注代码目录（逗号分隔，可选），如 src/clearing/, src/reconcile/" style="width:100%; padding:0.45rem; margin-bottom:0.5rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
           <textarea id="cwAiPromptInput" rows="3" placeholder="撰写要求与重点问题..." style="width:100%; padding:0.5rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);"></textarea>
-          <div style="display:flex; justify-content:flex-end; margin:0.5rem 0 1rem;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin:0.5rem 0 1rem; flex-wrap:wrap;">
+            <button type="button" id="recommendCwAiBtn" class="btn btn-secondary btn-sm">✨ 智能推荐专题页</button>
             <button type="button" id="addCwAiPageBtn" class="btn btn-primary btn-sm">➕ 保存自定义 AI 专题页</button>
           </div>
+          <div id="cwRecommendBox" style="display:none; margin-bottom:0.75rem;"></div>
           <div id="cwAiPagesList"></div>
         </div>
 
@@ -1088,6 +1091,21 @@ credit-audit,信贷风控审批,https://github.com/bank/credit-audit.git,master,
             <button type="button" id="addCwHumanPageBtn" class="btn btn-primary btn-sm">💾 保存人工静态页</button>
           </div>
           <div id="cwHumanPagesList"></div>
+        </div>
+
+        <!-- Tab 4: Scope Inspector (.openwikiignore) -->
+        <div id="cwTabScope" class="cw-tab-panel" style="display:none;">
+          <div id="cwScopeSummary" style="font-size:0.875rem; margin-bottom:0.75rem; color:var(--text-secondary);">正在扫描仓库文件范围...</div>
+          <div style="display:flex; gap:0.4rem; flex-wrap:wrap; margin-bottom:0.5rem;">
+            <button type="button" class="btn btn-secondary btn-sm cw-ignore-preset" data-pat="node_modules/">+ node_modules/</button>
+            <button type="button" class="btn btn-secondary btn-sm cw-ignore-preset" data-pat="vendor/">+ vendor/</button>
+            <button type="button" class="btn btn-secondary btn-sm cw-ignore-preset" data-pat="dist/">+ dist/</button>
+            <button type="button" class="btn btn-secondary btn-sm cw-ignore-preset" data-pat="test/">+ test/</button>
+          </div>
+          <textarea id="cwIgnoreInput" rows="7" placeholder="每行一个排除目录或扩展名，例如：&#10;node_modules/&#10;vendor/&#10;*.min.js" style="width:100%; padding:0.5rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary); font-family:monospace;"></textarea>
+          <div style="display:flex; justify-content:flex-end; margin-top:0.75rem;">
+            <button type="button" id="saveCwScopeBtn" class="btn btn-primary btn-sm">💾 保存 .openwikiignore 并重算</button>
+          </div>
         </div>
       </div>
     </div>
