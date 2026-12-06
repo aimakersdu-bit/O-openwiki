@@ -38,12 +38,14 @@ document.addEventListener('DOMContentLoaded', () => {
     document.querySelectorAll('.ws-tab-btn').forEach(b => {
       b.classList.toggle('active', b.getAttribute('data-ws-tab') === tabName);
     });
-    ['reader', 'hub', 'planner'].forEach(name => {
+    ['reader', 'hub', 'planner', 'knowledgegit'].forEach(name => {
       document.getElementById(`ws-panel-${name}`)?.classList.toggle('ws-hidden', name !== tabName);
     });
     if (tabName === 'planner') {
       const sel = document.getElementById('wsPlannerRepoSelect');
       if (sel?.value) loadPlannerRepo(sel.value);
+    } else if (tabName === 'knowledgegit') {
+      loadDriftEvolutionTasks();
     }
   }
   document.querySelectorAll('.ws-tab-btn').forEach(b => {
