@@ -294,3 +294,72 @@ CREATE INDEX idx_grants_user ON user_domain_grants(username);
 CREATE INDEX idx_audit_created ON audit_logs(created_at);
 CREATE INDEX idx_business_domains_name ON business_domains(name);
 
+-- ============================================================================
+-- Dual-State Knowledge Governance Tables
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS static_knowledge_docs (
+    id                     VARCHAR(128) PRIMARY KEY,
+    scope_type             VARCHAR(64) NOT NULL,
+    scope_id               VARCHAR(255) NOT NULL DEFAULT '',
+    rel_path               VARCHAR(512) NOT NULL,
+    title                  VARCHAR(512) NOT NULL DEFAULT '',
+    owner                  VARCHAR(255) NOT NULL DEFAULT '',
+    status                 VARCHAR(64) NOT NULL DEFAULT 'active',
+    review_cycle_days      INT NOT NULL DEFAULT 90,
+    last_reviewed_at       DATETIME NULL,
+    watch_mode             VARCHAR(64) NOT NULL DEFAULT 'none',
+    watch_repos_json       TEXT,
+    watch_paths_json       TEXT,
+    watch_dynamic_docs_json TEXT,
+    git_commit_sha         VARCHAR(128) NOT NULL DEFAULT '',
+    updated_at             DATETIME DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS static_review_tasks (
+    id                   INT AUTO_INCREMENT PRIMARY KEY,
+    doc_id               VARCHAR(128) NOT NULL,
+    trigger_type         VARCHAR(64) NOT NULL,
+    trigger_repo_id      VARCHAR(255) NOT NULL DEFAULT '',
+    trigger_commit       VARCHAR(128) NOT NULL DEFAULT '',
+    changed_files_json   TEXT,
+    dynamic_diff_excerpt MEDIUMTEXT,
+    state                VARCHAR(64) NOT NULL DEFAULT 'open',
+    resolved_by          VARCHAR(255) NOT NULL DEFAULT '',
+    created_at           DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at           DATETIME DEFAULT CURRENT_TIMESTAMP,
+    resolved_at          DATETIME NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS static_change_requests (
+    id                   INT AUTO_INCREMENT PRIMARY KEY,
+    scope_type           VARCHAR(64) NOT NULL,
+    scope_id             VARCHAR(255) NOT NULL DEFAULT '',
+    title                VARCHAR(512) NOT NULL DEFAULT '',
+    submitter            VARCHAR(255) NOT NULL DEFAULT '',
+    files_json           MEDIUMTEXT NOT NULL,
+    commit_message       VARCHAR(512) NOT NULL DEFAULT '',
+    status               VARCHAR(64) NOT NULL DEFAULT 'pending',
+    reviewer             VARCHAR(255) NOT NULL DEFAULT '',
+    review_comment       TEXT,
+    published_commit_sha VARCHAR(128) NOT NULL DEFAULT '',
+    created_at           DATETIME DEFAULT CURRENT_TIMESTAMP,
+    reviewed_at          DATETIME NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE INDEX idx_static_docs_scope ON static_knowledge_docs(scope_type, scope_id);
+CREATE INDEX idx_static_docs_status ON static_knowledge_docs(status);
+CREATE INDEX idx_review_tasks_doc_state ON static_review_tasks(doc_id, state);
+CREATE INDEX idx_review_tasks_state ON static_review_tasks(state);
+CREATE INDEX idx_change_req_status ON static_change_requests(status);
+CREATE INDEX idx_change_req_scope ON static_change_requests(scope_type, scope_id);
+
+INSERT IGNORE INTO system_settings (`key`, value) VALUES
+    ('static_knowledge_git_url', ''),
+    ('static_knowledge_git_branch', 'main'),
+    ('static_knowledge_sync_interval_min', '10'),
+    ('static_knowledge_webhook_secret', ''),
+    ('dynamic_knowledge_git_enabled', 'false'),
+    ('dynamic_knowledge_git_url', ''),
+    ('dynamic_knowledge_git_branch', 'main');
+
