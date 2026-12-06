@@ -16,15 +16,28 @@ type PortalProjectRepo struct {
 }
 
 type PortalProject struct {
-	ID          string              `json:"id"`
-	Name        string              `json:"name"`
-	Description string              `json:"description"`
-	LocalPath   string              `json:"local_path"`
-	Status      string              `json:"status"`
-	CreatedAt   string              `json:"created_at"`
-	UpdatedAt   string              `json:"updated_at"`
-	WikiURL     string              `json:"wiki_url"`
-	Repos       []PortalProjectRepo `json:"repos"`
+	ID              string              `json:"id"`
+	Name            string              `json:"name"`
+	TriCode         string              `json:"tri_code,omitempty"`
+	Description     string              `json:"description"`
+	BusinessDomain  string              `json:"business_domain,omitempty"`
+	ArchitectureMD  string              `json:"architecture_md,omitempty"`
+	LocalPath       string              `json:"local_path"`
+	Status          string              `json:"status"`
+	WorkspaceMode   string              `json:"workspace_mode,omitempty"`
+	Visibility      string              `json:"visibility,omitempty"`
+	KnowledgeGitURL string              `json:"knowledge_git_url,omitempty"`
+	KnowledgeBranch string              `json:"knowledge_branch,omitempty"`
+	CustomPrompt    string              `json:"custom_prompt,omitempty"`
+	LastDigestHash  string              `json:"last_digest_hash,omitempty"`
+	DigestDirty     bool                `json:"digest_dirty,omitempty"`
+	QueryKey        string              `json:"query_key,omitempty"`
+	TaskStatus      string              `json:"task_status,omitempty"`
+	LatestBuild     any                 `json:"latest_build,omitempty"`
+	CreatedAt       string              `json:"created_at"`
+	UpdatedAt       string              `json:"updated_at"`
+	WikiURL         string              `json:"wiki_url"`
+	Repos           []PortalProjectRepo `json:"repos"`
 }
 
 func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {

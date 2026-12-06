@@ -441,6 +441,50 @@
       </form>
     </section>
 
+    <!-- Plan 3: Project Defaults & MCP Token Management -->
+    <section class="card" id="projectDefaultsSection" style="margin-top: 1.5rem; border-left: 4px solid #10b981;">
+      <div class="dashboard-header">
+        <div>
+          <h2>🧩 多仓联邦工作区默认策略与 MCP Token 权限管理</h2>
+          <p class="subtitle">全局默认工作区模式（二级摘要 digest / 软链 symlink）、每日 05:30 脏项目自动聚合，以及按业务域隔离的 MCP Bearer Token 签发与吊销</p>
+        </div>
+      </div>
+      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:1rem; margin-top:0.75rem; align-items:end;">
+        <div class="form-group">
+          <label for="defaultProjectWorkspaceMode">全局默认工作区模式</label>
+          <select id="defaultProjectWorkspaceMode" style="width:100%; padding:0.5rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+            <option value="digest">digest（推荐：去源码软链 + 二级摘要聚合）</option>
+            <option value="symlink">symlink（兼容：传统源码软链）</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label style="display:flex; align-items:center; gap:0.5rem; cursor:pointer;">
+            <input type="checkbox" id="defaultProjectAutoAggregate" checked style="width:16px; height:16px;">
+            启用单仓变更后每日 05:30 自动聚合脏项目
+          </label>
+        </div>
+        <div>
+          <button type="button" id="saveProjectDefaultsBtn" class="btn btn-primary">💾 保存多仓默认策略</button>
+        </div>
+      </div>
+
+      <div style="margin-top:1.25rem; padding-top:1rem; border-top:1px solid var(--border-color, #334155);">
+        <h3 style="margin-bottom:0.5rem; font-size:1rem;">🔑 MCP Bearer Token 生命周期管理</h3>
+        <div style="display:grid; grid-template-columns: 1fr 140px 1fr auto; gap:0.5rem; margin-bottom:0.75rem;">
+          <input type="text" id="mcpTokenNameInput" placeholder="Token 名称，如 cursor-fin-dev" style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+          <select id="mcpTokenRoleInput" style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+            <option value="viewer">viewer（域内只读）</option>
+            <option value="group_leader">group_leader（域管理员）</option>
+            <option value="super_admin">super_admin（全局）</option>
+          </select>
+          <input type="text" id="mcpTokenDomainsInput" placeholder="授权域（逗号分隔，如 finance,risk）" style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+          <button type="button" id="createMCPTokenBtn" class="btn btn-primary btn-sm">➕ 签发 Token</button>
+        </div>
+        <div id="mcpTokenCreatedBanner" class="alert alert-success" style="display:none; margin-bottom:0.75rem; font-family:monospace; word-break:break-all;"></div>
+        <div id="mcpTokensList" style="font-size:0.85rem;"></div>
+      </div>
+    </section>
+
     <!-- Super Admin Section: Unified Git Credentials -->
     <section class="card super-admin-only" id="gitCredsSection" style="margin-top: 1.5rem; border-left: 4px solid #38bdf8;">
       <div class="dashboard-header" style="flex-wrap: wrap; gap: 0.75rem;">
@@ -752,6 +796,36 @@
               <input type="text" id="projDesc" placeholder="包含网关、授信、支用、还款等核心微服务组件">
             </div>
           </div>
+          <div style="display: grid; grid-template-columns: 1fr 1fr 1.5fr 1fr; gap: 0.75rem;">
+            <div class="form-group">
+              <label for="projWorkspaceMode">工作区模式</label>
+              <select id="projWorkspaceMode" style="width: 100%; padding: 0.5rem; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);">
+                <option value="">跟随全局默认 (digest)</option>
+                <option value="digest">digest（二级摘要聚合）</option>
+                <option value="symlink">symlink（源码软链）</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="projVisibility">可见性与权限</label>
+              <select id="projVisibility" style="width: 100%; padding: 0.5rem; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);">
+                <option value="public">public（全员可见）</option>
+                <option value="domain">domain（仅授权域可见）</option>
+                <option value="private">private（仅管理员）</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="projKnowledgeGitUrl">外部知识库 Git URL (可选)</label>
+              <input type="text" id="projKnowledgeGitUrl" placeholder="https://git.example.com/org/docs.git">
+            </div>
+            <div class="form-group">
+              <label for="projKnowledgeBranch">分支 (可选)</label>
+              <input type="text" id="projKnowledgeBranch" placeholder="main">
+            </div>
+          </div>
+          <div class="form-group">
+            <label for="projCustomPrompt">项目级 AI 聚合提示词 (写入 openwiki/INSTRUCTIONS.md)</label>
+            <textarea id="projCustomPrompt" rows="2" style="width: 100%; padding: 0.45rem; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary); font-family: monospace; font-size: 0.85rem;" placeholder="例如：重点梳理资金清算链路、幂等性设计及跨服务超时兜底策略..."></textarea>
+          </div>
           <div class="form-group">
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem;">
               <label for="projArchitectureMD" style="margin:0;">架构描述 (Markdown)</label>
@@ -1015,6 +1089,30 @@ credit-audit,信贷风控审批,https://github.com/bank/credit-audit.git,master,
           </div>
           <div id="cwHumanPagesList"></div>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Project Static Knowledge & Freshness -->
+  <div id="projectKnowledgeModal" class="modal-overlay" style="display:none;">
+    <div class="modal-card" style="max-width: 820px; width: 92vw;">
+      <div class="modal-header">
+        <h3 id="projKnowledgeModalTitle">📚 项目静态知识库与保鲜巡检</h3>
+        <button id="closeProjKnowledgeModalBtn" class="btn-close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div id="projKnowledgeAlert" class="alert" style="display:none; margin-bottom:0.75rem;"></div>
+        <div style="display:grid; grid-template-columns:1fr 1fr 120px 100px; gap:0.5rem; margin-bottom:0.5rem;">
+          <input type="text" id="pkDocPath" placeholder="相对路径，如 domain-glossary.md" style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+          <input type="text" id="pkDocTitle" placeholder="文档标题" style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+          <input type="text" id="pkDocOwner" placeholder="责任人" style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+          <input type="number" id="pkDocCycle" value="90" min="1" placeholder="复核天数" style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+        </div>
+        <textarea id="pkDocContent" rows="5" placeholder="# 业务术语表 / 架构规范&#10;&#10;保存后自动写入 openwiki/knowledge/ 并走 0-Token 秒级发布..." style="width:100%; padding:0.5rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary); font-family:monospace;"></textarea>
+        <div style="display:flex; justify-content:flex-end; margin:0.5rem 0 1rem;">
+          <button type="button" id="saveProjKnowledgeBtn" class="btn btn-primary btn-sm">💾 保存并 0-Token 发布</button>
+        </div>
+        <div id="projKnowledgeList"></div>
       </div>
     </div>
   </div>

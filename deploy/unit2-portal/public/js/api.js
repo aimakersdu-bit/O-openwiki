@@ -553,5 +553,84 @@ window.API = {
     });
     if (!res.ok) throw new Error('标记已复核失败 (' + res.status + ')');
     return await res.json();
+  },
+
+  // Plan 3: Project Defaults, Custom Docs, Freshness & MCP Tokens
+  async getProjectDefaults() {
+    const res = await fetch('/api/settings/project-defaults');
+    if (!res.ok) throw new Error('获取多仓默认配置失败 (' + res.status + ')');
+    return await res.json();
+  },
+
+  async updateProjectDefaults(payload) {
+    const res = await fetch('/api/settings/project-defaults', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) throw new Error('保存多仓默认配置失败 (' + res.status + ')');
+    return await res.json();
+  },
+
+  async getProjectCustomDocs(projectId) {
+    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/custom-docs`);
+    if (!res.ok) throw new Error('获取项目静态文档失败 (' + res.status + ')');
+    return await res.json();
+  },
+
+  async saveProjectCustomDoc(projectId, doc) {
+    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/custom-docs`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(doc)
+    });
+    if (!res.ok) throw new Error(await res.text() || '保存项目静态文档失败 (' + res.status + ')');
+    return await res.json();
+  },
+
+  async deleteProjectCustomDoc(projectId, docId) {
+    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/custom-docs?id=${encodeURIComponent(docId)}`, {
+      method: 'DELETE'
+    });
+    if (!res.ok) throw new Error('删除项目静态文档失败 (' + res.status + ')');
+    return await res.json();
+  },
+
+  async reviewProjectCustomDoc(projectId, docId) {
+    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/custom-docs/${encodeURIComponent(docId)}/review`, {
+      method: 'POST'
+    });
+    if (!res.ok) throw new Error('标记复核失败 (' + res.status + ')');
+    return await res.json();
+  },
+
+  async getProjectFreshness(projectId) {
+    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/freshness`);
+    if (!res.ok) throw new Error('获取文档保鲜状态失败 (' + res.status + ')');
+    return await res.json();
+  },
+
+  async listMCPTokens() {
+    const res = await fetch('/api/mcp/tokens');
+    if (!res.ok) throw new Error('获取 MCP Token 列表失败 (' + res.status + ')');
+    return await res.json();
+  },
+
+  async createMCPToken(payload) {
+    const res = await fetch('/api/mcp/tokens', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) throw new Error(await res.text() || '签发 MCP Token 失败 (' + res.status + ')');
+    return await res.json();
+  },
+
+  async revokeMCPToken(id) {
+    const res = await fetch(`/api/mcp/tokens?id=${encodeURIComponent(id)}`, {
+      method: 'DELETE'
+    });
+    if (!res.ok) throw new Error('吊销 MCP Token 失败 (' + res.status + ')');
+    return await res.json();
   }
 };

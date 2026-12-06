@@ -27,6 +27,10 @@ services:
       # 【渐进式保底编译：先出框架、子页超时跳过不拖垮全局、夜间增量细化】
       - OPENWIKI_SKELETON_FIRST=true
       - OPENWIKI_PAGE_TIMEOUT_SEC=600
+      # 【Plan 3 多仓联邦工作区与全链路鉴权开关（生产环境建议将后两项改为 true）】
+      - OPENWIKI_PROJECT_WORKSPACE_MODE=digest
+      - MCP_AUTH_REQUIRED=false
+      - ORCHESTRATOR_REQUIRE_HMAC=false
     mem_limit: 14g
     memswap_limit: 16g
     ports:

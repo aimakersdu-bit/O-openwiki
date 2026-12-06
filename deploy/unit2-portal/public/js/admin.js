@@ -890,6 +890,8 @@ document.addEventListener('DOMContentLoaded', async () => {
               <option value="sdk" ${roleVal === 'sdk' ? 'selected' : ''}>公共二方SDK (SDK)</option>
               <option value="job" ${roleVal === 'job' ? 'selected' : ''}>定时任务 (Job)</option>
               <option value="frontend" ${roleVal === 'frontend' ? 'selected' : ''}>前端应用 (Frontend)</option>
+              <option value="knowledge" ${roleVal === 'knowledge' ? 'selected' : ''}>静态知识仓 (Knowledge)</option>
+              <option value="ignore" ${roleVal === 'ignore' ? 'selected' : ''}>忽略仓 (Ignore)</option>
             </select>
           </div>
         </div>
@@ -929,6 +931,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.getElementById('projDesc').value = '';
     const projArchMD = document.getElementById('projArchitectureMD');
     if (projArchMD) projArchMD.value = '';
+    if (document.getElementById('projWorkspaceMode')) document.getElementById('projWorkspaceMode').value = '';
+    if (document.getElementById('projVisibility')) document.getElementById('projVisibility').value = 'public';
+    if (document.getElementById('projKnowledgeGitUrl')) document.getElementById('projKnowledgeGitUrl').value = '';
+    if (document.getElementById('projKnowledgeBranch')) document.getElementById('projKnowledgeBranch').value = '';
+    if (document.getElementById('projCustomPrompt')) document.getElementById('projCustomPrompt').value = '';
     populateDomainSelect('').catch(()=>{});
     projAlert.style.display = 'none';
     renderReposPicker([]);
@@ -975,6 +982,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       description: projDesc,
       business_domain: projDomain,
       architecture_md: archMDValue,
+      workspace_mode: (document.getElementById('projWorkspaceMode') || {}).value || '',
+      visibility: (document.getElementById('projVisibility') || {}).value || 'public',
+      knowledge_git_url: ((document.getElementById('projKnowledgeGitUrl') || {}).value || '').trim(),
+      knowledge_branch: ((document.getElementById('projKnowledgeBranch') || {}).value || '').trim(),
+      custom_prompt: (document.getElementById('projCustomPrompt') || {}).value || '',
       repos: selectedRepos
     };
 
@@ -1081,6 +1093,7 @@ document.addEventListener('DOMContentLoaded', async () => {
               <button class="btn btn-primary btn-sm trigger-project-build-btn" data-id="${proj.id}" data-name="${API.escapeHTML(proj.name)}" ${isBusy ? 'disabled' : ''}>${isBusy ? '⏳ 构建中...' : '🛠️ 聚合构建'}</button>
               <button class="btn btn-secondary btn-sm view-project-log-btn" data-id="${proj.id}" data-name="${API.escapeHTML(proj.name)}">📋 日志</button>
               <button class="btn btn-secondary btn-sm inspect-links-btn" data-id="${proj.id}" data-name="${API.escapeHTML(proj.name)}">🔗 软链巡检</button>
+              <button class="btn btn-secondary btn-sm proj-knowledge-btn" data-id="${proj.id}" data-name="${API.escapeHTML(proj.name)}">📚 静态知识</button>
               <button class="btn btn-secondary btn-sm edit-project-btn" data-id="${proj.id}">✏️ 编辑</button>
               <button class="btn btn-danger btn-sm delete-project-btn" data-id="${proj.id}">🗑️ 删除</button>
             </div>
@@ -1169,6 +1182,16 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
     });
 
+    document.querySelectorAll('.proj-knowledge-btn').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        const projId = e.currentTarget.getAttribute('data-id');
+        const projName = e.currentTarget.getAttribute('data-name');
+        if (typeof window.__openProjectKnowledgeModal === 'function') {
+          window.__openProjectKnowledgeModal(projId, projName);
+        }
+      });
+    });
+
     document.querySelectorAll('.edit-project-btn').forEach(btn => {
       btn.addEventListener('click', (e) => {
         const projId = e.currentTarget.getAttribute('data-id');
@@ -1185,6 +1208,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         document.getElementById('projDesc').value = proj.description || '';
         const archMDEdit = document.getElementById('projArchitectureMD');
         if (archMDEdit) archMDEdit.value = proj.architecture_md || '';
+        if (document.getElementById('projWorkspaceMode')) document.getElementById('projWorkspaceMode').value = proj.workspace_mode || '';
+        if (document.getElementById('projVisibility')) document.getElementById('projVisibility').value = proj.visibility || 'public';
+        if (document.getElementById('projKnowledgeGitUrl')) document.getElementById('projKnowledgeGitUrl').value = proj.knowledge_git_url || '';
+        if (document.getElementById('projKnowledgeBranch')) document.getElementById('projKnowledgeBranch').value = proj.knowledge_branch || '';
+        if (document.getElementById('projCustomPrompt')) document.getElementById('projCustomPrompt').value = proj.custom_prompt || '';
         populateDomainSelect(proj.business_domain || '').catch(()=>{});
         projAlert.style.display = 'none';
 
@@ -2901,7 +2929,160 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   // Initial load & Polling
+  // Plan 3: Project Defaults, Project Knowledge Hub & MCP Token Management
+  let currentProjKnowledgeId = '';
+  const projKnowledgeModal = document.getElementById('projectKnowledgeModal');
+  const closeProjKnowledgeBtn = document.getElementById('closeProjKnowledgeModalBtn');
+  if (closeProjKnowledgeBtn && projKnowledgeModal) {
+    closeProjKnowledgeBtn.addEventListener('click', () => { projKnowledgeModal.style.display = 'none'; });
+  }
+  async function renderProjectKnowledgeList(projectId) {
+    const listEl = document.getElementById('projKnowledgeList');
+    if (!listEl) return;
+    try {
+      const [docsRes, freshRes] = await Promise.all([
+        API.getProjectCustomDocs(projectId),
+        API.getProjectFreshness(projectId).catch(() => ({ docs: [] }))
+      ]);
+      const docs = docsRes.docs || [];
+      const freshMap = {};
+      (freshRes.docs || []).forEach(f => { freshMap[f.doc_id] = f; });
+      if (!docs.length) {
+        listEl.innerHTML = '<p style="color:var(--text-secondary); font-size:0.85rem;">暂无项目自定义静态文档。</p>';
+        return;
+      }
+      listEl.innerHTML = docs.map(d => {
+        const fr = freshMap[d.id] || {};
+        const badge = fr.status === 'overdue'
+          ? '<span class="badge badge-danger">🔴 已超期</span>'
+          : (fr.status === 'needs_review_code_changed'
+            ? '<span class="badge badge-warning">🟡 代码变更待复核</span>'
+            : '<span class="badge badge-success">🟢 正常</span>');
+        return `<div style="display:flex; justify-content:space-between; align-items:center; padding:0.5rem; border:1px solid var(--border-color); border-radius:6px; margin-bottom:0.4rem;">
+          <div>
+            <strong>${API.escapeHTML(d.title || d.doc_path)}</strong> <code>${API.escapeHTML(d.doc_path)}</code> ${badge}
+            <div style="font-size:0.78rem; color:var(--text-secondary);">责任人: ${API.escapeHTML(d.owner || '-')} | 上次复核: ${API.escapeHTML(d.reviewed_at || '-')}</div>
+          </div>
+          <div style="display:flex; gap:0.35rem;">
+            <button type="button" class="btn btn-secondary btn-sm pk-review-btn" data-id="${d.id}">✅ 标记已复核</button>
+            <button type="button" class="btn btn-danger btn-sm pk-del-btn" data-id="${d.id}">🗑️</button>
+          </div>
+        </div>`;
+      }).join('');
+      listEl.querySelectorAll('.pk-review-btn').forEach(b => {
+        b.addEventListener('click', async () => {
+          await API.reviewProjectCustomDoc(projectId, b.getAttribute('data-id'));
+          renderProjectKnowledgeList(projectId);
+        });
+      });
+      listEl.querySelectorAll('.pk-del-btn').forEach(b => {
+        b.addEventListener('click', async () => {
+          await API.deleteProjectCustomDoc(projectId, b.getAttribute('data-id'));
+          renderProjectKnowledgeList(projectId);
+        });
+      });
+    } catch (err) {
+      listEl.innerHTML = `<p style="color:#ef4444;">加载失败: ${API.escapeHTML(err.message)}</p>`;
+    }
+  }
+  window.__openProjectKnowledgeModal = (projId, projName) => {
+    currentProjKnowledgeId = projId;
+    const titleEl = document.getElementById('projKnowledgeModalTitle');
+    if (titleEl) titleEl.textContent = `📚 项目静态知识与保鲜巡检 [${projName || projId}]`;
+    if (projKnowledgeModal) projKnowledgeModal.style.display = 'flex';
+    renderProjectKnowledgeList(projId);
+  };
+  const saveProjKnowledgeBtn = document.getElementById('saveProjKnowledgeBtn');
+  if (saveProjKnowledgeBtn) {
+    saveProjKnowledgeBtn.addEventListener('click', async () => {
+      if (!currentProjKnowledgeId) return;
+      const alertEl = document.getElementById('projKnowledgeAlert');
+      try {
+        await API.saveProjectCustomDoc(currentProjKnowledgeId, {
+          doc_path: document.getElementById('pkDocPath')?.value.trim() || '',
+          title: document.getElementById('pkDocTitle')?.value.trim() || '',
+          owner: document.getElementById('pkDocOwner')?.value.trim() || '',
+          review_cycle_days: parseInt(document.getElementById('pkDocCycle')?.value || '90', 10) || 90,
+          content: document.getElementById('pkDocContent')?.value || ''
+        });
+        if (alertEl) {
+          alertEl.className = 'alert alert-success';
+          alertEl.textContent = '静态知识已保存并触发 0-Token 秒级发布！';
+          alertEl.style.display = 'block';
+        }
+        renderProjectKnowledgeList(currentProjKnowledgeId);
+      } catch (err) {
+        if (alertEl) {
+          alertEl.className = 'alert alert-error';
+          alertEl.textContent = err.message;
+          alertEl.style.display = 'block';
+        }
+      }
+    });
+  }
+
+  async function loadProjectDefaultsAndTokens() {
+    try {
+      const def = await API.getProjectDefaults();
+      const modeEl = document.getElementById('defaultProjectWorkspaceMode');
+      const aggEl = document.getElementById('defaultProjectAutoAggregate');
+      if (modeEl && def.project_workspace_mode) modeEl.value = def.project_workspace_mode;
+      if (aggEl) aggEl.checked = def.project_auto_aggregate !== false;
+    } catch (_) {}
+    try {
+      const res = await API.listMCPTokens();
+      const listEl = document.getElementById('mcpTokensList');
+      if (!listEl) return;
+      const tokens = res.tokens || [];
+      if (!tokens.length) {
+        listEl.innerHTML = '<span style="color:var(--text-secondary);">暂无已签发的 MCP Token。</span>';
+        return;
+      }
+      listEl.innerHTML = tokens.map(t => `<div style="display:flex; justify-content:space-between; align-items:center; padding:0.4rem 0.6rem; border:1px solid var(--border-color); border-radius:6px; margin-bottom:0.35rem;">
+        <div><strong>${API.escapeHTML(t.name)}</strong> <code>${API.escapeHTML(t.token_prefix)}</code> · 角色: ${API.escapeHTML(t.role)} · 域: ${API.escapeHTML(t.authorized_domains || '全部')} ${t.revoked_at ? '<span class="badge badge-danger">已吊销</span>' : ''}</div>
+        ${t.revoked_at ? '' : `<button type="button" class="btn btn-danger btn-sm revoke-mcp-token-btn" data-id="${t.id}">吊销</button>`}
+      </div>`).join('');
+      listEl.querySelectorAll('.revoke-mcp-token-btn').forEach(b => {
+        b.addEventListener('click', async () => {
+          await API.revokeMCPToken(b.getAttribute('data-id'));
+          loadProjectDefaultsAndTokens();
+        });
+      });
+    } catch (_) {}
+  }
+  const saveProjDefaultsBtn = document.getElementById('saveProjectDefaultsBtn');
+  if (saveProjDefaultsBtn) {
+    saveProjDefaultsBtn.addEventListener('click', async () => {
+      try {
+        await API.updateProjectDefaults({
+          project_workspace_mode: document.getElementById('defaultProjectWorkspaceMode')?.value || 'digest',
+          project_auto_aggregate: Boolean(document.getElementById('defaultProjectAutoAggregate')?.checked)
+        });
+        showAlert('多仓默认策略已保存！', 'success');
+      } catch (err) { showAlert(err.message, 'error'); }
+    });
+  }
+  const createMCPTokenBtn = document.getElementById('createMCPTokenBtn');
+  if (createMCPTokenBtn) {
+    createMCPTokenBtn.addEventListener('click', async () => {
+      try {
+        const res = await API.createMCPToken({
+          name: document.getElementById('mcpTokenNameInput')?.value.trim() || '',
+          role: document.getElementById('mcpTokenRoleInput')?.value || 'viewer',
+          authorized_domains: document.getElementById('mcpTokenDomainsInput')?.value.trim() || ''
+        });
+        const banner = document.getElementById('mcpTokenCreatedBanner');
+        if (banner && res.raw_token) {
+          banner.textContent = `一次性明文 Token（请立即复制，刷新后不再显示）: ${res.raw_token}`;
+          banner.style.display = 'block';
+        }
+        loadProjectDefaultsAndTokens();
+      } catch (err) { showAlert(err.message, 'error'); }
+    });
+  }
+
   refreshBatchStatus();
+  loadProjectDefaultsAndTokens();
   loadDailyTokens();
   loadLLMQuota();
   loadGitCredentials();
