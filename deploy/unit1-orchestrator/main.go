@@ -16,6 +16,7 @@ import (
 	"github.com/openwiki/orchestrator/internal/api"
 	"github.com/openwiki/orchestrator/internal/config"
 	"github.com/openwiki/orchestrator/internal/db"
+	"github.com/openwiki/orchestrator/internal/knowledge"
 	"github.com/openwiki/orchestrator/internal/mcp"
 	"github.com/openwiki/orchestrator/internal/qa"
 	"github.com/openwiki/orchestrator/internal/scheduler"
@@ -46,6 +47,20 @@ func main() {
 	}
 	defer db.CloseDB()
 	log.Printf("Database initialized (MySQL, auto_migrate=%v)", cfg.DBAutoMigrate)
+
+	// Initialize Dual-State Knowledge Governance managers
+	knowledgeBaseDir := filepath.Join(filepath.Dir(cfg.StaticOutputDir), "knowledge-repos")
+	if strings.TrimSpace(cfg.OpenwikiHomeDir) != "" && strings.TrimSpace(cfg.StaticOutputDir) == "" {
+		knowledgeBaseDir = filepath.Join(cfg.OpenwikiHomeDir, "knowledge-repos")
+	}
+	staticGitOps := knowledge.NewStaticGitOpsManager(knowledgeBaseDir)
+	dynPub := knowledge.NewDynamicGitPublisher(knowledgeBaseDir, 0)
+	if kCfg, err := db.GetDB().GetKnowledgeReposConfig(); err == nil && kCfg != nil {
+		dynPub.Configure(kCfg.DynamicEnabled, kCfg.DynamicGitURL, kCfg.DynamicBranch)
+	}
+	dynPub.Start()
+	defer dynPub.Stop()
+	driftEngine := knowledge.NewDriftTriggerEngine(db.GetDB())
 
 	// Create builder, runner, pool, scheduler
 	builder := scheduler.NewBuilder(cfg.OpenwikiCLI, cfg.VendorAssetsDir, cfg.OpenwikiDistDir, cfg.StaticOutputDir, cfg.DefaultLanguage)
@@ -83,6 +98,13 @@ func main() {
 			}
 			count++
 		}
+		if staticGitOps != nil {
+			if mirrored, mErr := staticGitOps.MirrorScopeToKnowledgeDir("repo", repoID, knowledgeRoot); mErr != nil {
+				log.Printf("[knowledge] MirrorScopeToKnowledgeDir(%s) failed: %v", repoID, mErr)
+			} else {
+				count += mirrored
+			}
+		}
 		return count, nil
 	})
 	builder.RepairStaticOutputDir()
@@ -107,6 +129,7 @@ func main() {
 
 	// Create API router
 	server := api.NewServer(cfg, sched, qaPool, qaManager, mcpServer)
+	server.SetKnowledgeGovernance(staticGitOps, dynPub, driftEngine)
 
 	// Wire single-repo incremental update -> mark dependent projects dirty & sync registry
 	if sched.GetPipeline() != nil {
@@ -118,6 +141,59 @@ func main() {
 				log.Printf("[project-linkage] SyncAllProjectWorkspacesRegistry failed: %v", err)
 			}
 		})
+		sched.GetPipeline().SetOnRepoWikiDetailedChanged(func(ev scheduler.RepoWikiChangeEvent) {
+			if dynPub != nil {
+				dynPub.Enqueue(knowledge.DynamicPublishEvent{
+					ScopeType:    "repo",
+					ScopeID:      ev.RepoID,
+					WikiDir:      ev.WikiDir,
+					CommitSHA:    ev.CommitSHA,
+					ChangedFiles: ev.ChangedFiles,
+					PagesUpdated: ev.PagesUpdated,
+				})
+			}
+			if driftEngine != nil {
+				projectIDs, _ := db.GetDB().GetProjectIDsByRepoIDs([]string{ev.RepoID})
+				if _, err := driftEngine.EvaluateDynamicUpdate(knowledge.DynamicUpdateSignal{
+					RepoID:       ev.RepoID,
+					ProjectIDs:   projectIDs,
+					CommitSHA:    ev.CommitSHA,
+					ChangedFiles: ev.ChangedFiles,
+					PagesUpdated: ev.PagesUpdated,
+				}); err != nil {
+					log.Printf("[knowledge] EvaluateDynamicUpdate(%s) failed: %v", ev.RepoID, err)
+				}
+			}
+		})
+	}
+
+	// Periodic static knowledge Git sync (every 10 minutes)
+	if err := sched.AddCustomCron("*/10 * * * *", func() {
+		kCfg, err := db.GetDB().GetKnowledgeReposConfig()
+		if err != nil || kCfg == nil || strings.TrimSpace(kCfg.StaticGitURL) == "" {
+			return
+		}
+		syncRes, err := staticGitOps.SyncFromRemote(kCfg.StaticGitURL, kCfg.StaticBranch, "")
+		if err != nil {
+			log.Printf("[knowledge-cron] static sync failed: %v", err)
+			return
+		}
+		if _, err := server.ReconcileStaticKnowledgeIndex(syncRes.AfterSHA); err != nil {
+			log.Printf("[knowledge-cron] reconcile index failed: %v", err)
+		}
+	}); err != nil {
+		log.Printf("Warning: failed to register static knowledge sync cron: %v", err)
+	}
+
+	// Daily 06:00 review-cycle freshness sweep
+	if err := sched.AddCustomCron("0 6 * * *", func() {
+		if count, err := driftEngine.RunCycleFreshnessSweep(time.Now().UTC()); err != nil {
+			log.Printf("[knowledge-cron] freshness sweep failed: %v", err)
+		} else if count > 0 {
+			log.Printf("[knowledge-cron] freshness sweep marked %d doc(s) stale", count)
+		}
+	}); err != nil {
+		log.Printf("Warning: failed to register freshness sweep cron: %v", err)
 	}
 
 	// Daily 05:30 dirty-project digest aggregation (after 01:00~05:00 single-repo window)

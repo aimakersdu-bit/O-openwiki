@@ -78,6 +78,15 @@ type PipelineResult struct {
 // PipelineProgressCallback is notified of pipeline status progression.
 type PipelineProgressCallback func(stage string, progress float64, currentLog string)
 
+// RepoWikiChangeEvent carries detailed metadata about a completed repo wiki build.
+type RepoWikiChangeEvent struct {
+	RepoID       string
+	CommitSHA    string
+	WikiDir      string
+	ChangedFiles []string
+	PagesUpdated int
+}
+
 // BuildPipeline encapsulates the entire build lifecycle for a single repository,
 // unifying Git checkout/diff, CLI execution, token metric extraction, and DB persistence.
 type BuildPipeline struct {
@@ -93,8 +102,9 @@ type BuildPipeline struct {
 	preflightMu   sync.Mutex
 	preflightBusy map[string]bool
 
-	baselineQuota     *BaselineMigrationQuota
-	onRepoWikiChanged func(repoID string)
+	baselineQuota             *BaselineMigrationQuota
+	onRepoWikiChanged         func(repoID string)
+	onRepoWikiDetailedChanged func(RepoWikiChangeEvent)
 }
 
 // SetOnRepoWikiChanged registers a callback invoked when a repo's wiki content changes
@@ -102,6 +112,14 @@ type BuildPipeline struct {
 func (p *BuildPipeline) SetOnRepoWikiChanged(fn func(repoID string)) {
 	p.mu.Lock()
 	p.onRepoWikiChanged = fn
+	p.mu.Unlock()
+}
+
+// SetOnRepoWikiDetailedChanged registers a callback invoked with detailed build metadata
+// after a successful build when PagesUpdated > 0 or CommitSHA != "".
+func (p *BuildPipeline) SetOnRepoWikiDetailedChanged(fn func(RepoWikiChangeEvent)) {
+	p.mu.Lock()
+	p.onRepoWikiDetailedChanged = fn
 	p.mu.Unlock()
 }
 
@@ -409,6 +427,7 @@ func (p *BuildPipeline) ExecuteWithOptions(ctx context.Context, repo *db.Repo, o
 		onProgress("git_checkout", 0.1, logBuf.String())
 	}
 
+	var gitChangedFiles []string
 	gitDir := filepath.Join(repo.LocalPath, ".git")
 	if _, err := os.Stat(gitDir); os.IsNotExist(err) {
 		msg := fmt.Sprintf("Local path %s does not exist. Cloning from %s...", repo.LocalPath, repo.GitURL)
@@ -545,9 +564,12 @@ func (p *BuildPipeline) ExecuteWithOptions(ctx context.Context, repo *db.Repo, o
 			logBuf.WriteString("Git pull completed successfully.\n")
 			_ = p.db.UpdateBuildLog(buildID, logBuf.String(), "")
 
-			if mode == BuildModeFull && status.LocalHead != "" && status.RemoteHead != "" {
+			if status.LocalHead != "" && status.RemoteHead != "" {
 				changedFiles, diffErr := ListGitChangedFiles(repo.LocalPath, status.LocalHead, status.RemoteHead)
 				if diffErr == nil && len(changedFiles) > 0 {
+					gitChangedFiles = changedFiles
+				}
+				if mode == BuildModeFull && diffErr == nil && len(changedFiles) > 0 {
 					enrichmentPending := p.builder.IsWikiEnrichmentPending(repo.WikiDir)
 					switch ClassifyGitDiff(changedFiles, ResolveKnowledgeRelDir(repo.LocalPath)) {
 					case DiffKnowledgeOnly:
@@ -697,6 +719,24 @@ func (p *BuildPipeline) ExecuteWithOptions(ctx context.Context, repo *db.Repo, o
 		p.mu.Unlock()
 		if cb != nil {
 			cb(repo.ID)
+		}
+	}
+	if buildRes.Success && (buildRes.PagesUpdated > 0 || buildRes.GitHead != "") {
+		p.mu.Lock()
+		detailedCb := p.onRepoWikiDetailedChanged
+		p.mu.Unlock()
+		if detailedCb != nil {
+			wDir := repo.WikiDir
+			if wDir == "" && repo.LocalPath != "" {
+				wDir = filepath.Join(repo.LocalPath, "openwiki")
+			}
+			detailedCb(RepoWikiChangeEvent{
+				RepoID:       repo.ID,
+				CommitSHA:    buildRes.GitHead,
+				WikiDir:      wDir,
+				ChangedFiles: gitChangedFiles,
+				PagesUpdated: buildRes.PagesUpdated,
+			})
 		}
 	}
 

@@ -164,6 +164,29 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/settings/git-credentials", gitCredsGuard)
 	s.mux.HandleFunc("/api/settings/git-credentials/test", gitCredsGuard)
 
+	knowledgeGuard := func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/knowledge/static/webhook" {
+			user := s.getSessionUser(r)
+			if user == nil {
+				http.Error(w, `{"error":"Unauthorized"}`, http.StatusUnauthorized)
+				return
+			}
+			if (r.URL.Path == "/api/knowledge/repos-config" && r.Method == http.MethodPut) ||
+				(r.URL.Path == "/api/knowledge/static/migrate-legacy" && r.Method == http.MethodPost) {
+				if !isSuperAdmin(user.Role) {
+					http.Error(w, `{"error":"Forbidden: 仅超级管理员可执行该操作"}`, http.StatusForbidden)
+					return
+				}
+			}
+		}
+		if apiProxy == nil {
+			http.Error(w, `{"error":"Orchestrator upstream not configured"}`, http.StatusServiceUnavailable)
+			return
+		}
+		apiProxy.ServeHTTP(w, r)
+	}
+	s.mux.HandleFunc("/api/knowledge/", knowledgeGuard)
+
 	if apiProxy != nil {
 		s.mux.Handle("/api/", apiProxy)
 		s.mux.Handle("/qa/", apiProxy)

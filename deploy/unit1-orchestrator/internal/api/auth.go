@@ -74,8 +74,8 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 			return
 		}
 
-		// When RequireHMAC is enabled, reject unauthenticated external requests except /api/health and /mcp
-		if s.config != nil && s.config.RequireHMAC && !strings.HasPrefix(r.URL.Path, "/api/health") && !strings.HasPrefix(r.URL.Path, "/mcp") {
+		// When RequireHMAC is enabled, reject unauthenticated external requests except /api/health, /mcp, and signed Git webhook
+		if s.config != nil && s.config.RequireHMAC && !strings.HasPrefix(r.URL.Path, "/api/health") && !strings.HasPrefix(r.URL.Path, "/mcp") && r.URL.Path != "/api/knowledge/static/webhook" {
 			http.Error(w, `{"error":"unauthorized: HMAC identity headers required"}`, http.StatusUnauthorized)
 			return
 		}

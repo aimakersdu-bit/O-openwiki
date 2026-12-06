@@ -14,6 +14,7 @@ import (
 
 	"github.com/openwiki/orchestrator/internal/config"
 	"github.com/openwiki/orchestrator/internal/db"
+	"github.com/openwiki/orchestrator/internal/knowledge"
 	"github.com/openwiki/orchestrator/internal/llmproxy"
 	"github.com/openwiki/orchestrator/internal/mcp"
 	"github.com/openwiki/orchestrator/internal/qa"
@@ -34,9 +35,12 @@ type Server struct {
 	qaManager     *qa.Manager
 	mcpServer     *mcp.Server
 	llmProxy      *llmproxy.LLMProxy
-	volumeManager *storage.VolumeManager
-	migrator      *storage.Migrator
-	mux           *http.ServeMux
+	volumeManager    *storage.VolumeManager
+	migrator         *storage.Migrator
+	staticGitOps     *knowledge.StaticGitOpsManager
+	dynamicPublisher *knowledge.DynamicGitPublisher
+	driftEngine      *knowledge.DriftTriggerEngine
+	mux              *http.ServeMux
 
 	sseMu    sync.RWMutex
 	sseChans map[chan string]bool
@@ -303,6 +307,20 @@ func (s *Server) routes() {
 	// Unified Git Credentials Settings API (Super Admin Only)
 	s.mux.HandleFunc("/api/settings/git-credentials", s.handleGitCredentials)
 	s.mux.HandleFunc("/api/settings/git-credentials/test", s.handleTestGitCredentials)
+
+	// Dual-State Knowledge Governance APIs
+	s.mux.HandleFunc("/api/knowledge/repos-config", s.handleKnowledgeReposConfig)
+	s.mux.HandleFunc("/api/knowledge/repos-config/test", s.handleKnowledgeReposConfigTest)
+	s.mux.HandleFunc("/api/knowledge/static/sync", s.handleKnowledgeStaticSync)
+	s.mux.HandleFunc("/api/knowledge/static/webhook", s.handleKnowledgeStaticWebhook)
+	s.mux.HandleFunc("/api/knowledge/static/docs", s.handleKnowledgeStaticDocs)
+	s.mux.HandleFunc("/api/knowledge/static/doc", s.handleKnowledgeStaticDoc)
+	s.mux.HandleFunc("/api/knowledge/static/publish", s.handleKnowledgeStaticPublish)
+	s.mux.HandleFunc("/api/knowledge/static/changes", s.handleKnowledgeStaticChanges)
+	s.mux.HandleFunc("/api/knowledge/static/changes/", s.handleKnowledgeStaticChangeAction)
+	s.mux.HandleFunc("/api/knowledge/static/reviews", s.handleKnowledgeStaticReviews)
+	s.mux.HandleFunc("/api/knowledge/static/reviews/", s.handleKnowledgeStaticReviewAction)
+	s.mux.HandleFunc("/api/knowledge/static/migrate-legacy", s.handleKnowledgeStaticMigrateLegacy)
 
 	// Storage Pool & Volumes Management API
 	s.mux.HandleFunc("/api/storage/volumes", s.handleStorageVolumes)
