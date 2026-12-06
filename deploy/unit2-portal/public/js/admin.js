@@ -35,6 +35,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     { id: 'regrepo', icon: '➕', label: '仓库注册', sel: '#registerRepoForm' },
     { id: 'repos', icon: '📦', label: '仓库管理', sel: '#adminRepoTable' },
     { id: 'projects', icon: '🏢', label: '微服务项目', sel: '#projectSection' },
+    { id: 'knowledgegit', icon: '📚', label: '知识库Git配置', sel: '#knowledgeGitSection' },
+    { id: 'federation', icon: '🧩', label: '多仓策略与MCP', sel: '#projectDefaultsSection' },
     { id: 'quota', icon: '⚡', label: 'LLM限流', sel: '#quotaSection' },
     { id: 'gitauth', icon: '🔑', label: 'Git认证', sel: '#gitCredsSection' },
     { id: 'storage', icon: '💽', label: '存储资源池', sel: '#storageSection' },
@@ -3236,26 +3238,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (modeEl && def.project_workspace_mode) modeEl.value = def.project_workspace_mode;
       if (aggEl) aggEl.checked = def.project_auto_aggregate !== false;
     } catch (_) { }
-    try {
-      const res = await API.listMCPTokens();
-      const listEl = document.getElementById('mcpTokensList');
-      if (!listEl) return;
-      const tokens = res.tokens || [];
-      if (!tokens.length) {
-        listEl.innerHTML = '<span style="color:var(--text-secondary);">暂无已签发的 MCP Token。</span>';
-        return;
-      }
-      listEl.innerHTML = tokens.map(t => `<div style="display:flex; justify-content:space-between; align-items:center; padding:0.4rem 0.6rem; border:1px solid var(--border-color); border-radius:6px; margin-bottom:0.35rem;">
-        <div><strong>${API.escapeHTML(t.name)}</strong> <code>${API.escapeHTML(t.token_prefix)}</code> · 角色: ${API.escapeHTML(t.role)} · 域: ${API.escapeHTML(t.authorized_domains || '全部')} ${t.revoked_at ? '<span class="badge badge-danger">已吊销</span>' : ''}</div>
-        ${t.revoked_at ? '' : `<button type="button" class="btn btn-danger btn-sm revoke-mcp-token-btn" data-id="${t.id}">吊销</button>`}
-      </div>`).join('');
-      listEl.querySelectorAll('.revoke-mcp-token-btn').forEach(b => {
-        b.addEventListener('click', async () => {
-          await API.revokeMCPToken(b.getAttribute('data-id'));
-          loadProjectDefaultsAndTokens();
-        });
-      });
-    } catch (_) { }
+    const origin = window.location.origin;
+    const streamEl = document.getElementById('mcpStreamableUrl');
+    const sseEl = document.getElementById('mcpSseUrl');
+    if (streamEl) streamEl.textContent = `${origin}/mcp`;
+    if (sseEl) sseEl.textContent = `${origin}/mcp/sse`;
   }
   const saveProjDefaultsBtn = document.getElementById('saveProjectDefaultsBtn');
   if (saveProjDefaultsBtn) {
@@ -3269,24 +3256,179 @@ document.addEventListener('DOMContentLoaded', async () => {
       } catch (err) { showAlert(err.message, 'error'); }
     });
   }
-  const createMCPTokenBtn = document.getElementById('createMCPTokenBtn');
-  if (createMCPTokenBtn) {
-    createMCPTokenBtn.addEventListener('click', async () => {
-      try {
-        const res = await API.createMCPToken({
-          name: document.getElementById('mcpTokenNameInput')?.value.trim() || '',
-          role: document.getElementById('mcpTokenRoleInput')?.value || 'viewer',
-          authorized_domains: document.getElementById('mcpTokenDomainsInput')?.value.trim() || ''
-        });
-        const banner = document.getElementById('mcpTokenCreatedBanner');
-        if (banner && res.raw_token) {
-          banner.textContent = `一次性明文 Token（请立即复制，刷新后不再显示）: ${res.raw_token}`;
-          banner.style.display = 'block';
+  const copyMcpConfigBtn = document.getElementById('copyMcpConfigBtn');
+  if (copyMcpConfigBtn) {
+    copyMcpConfigBtn.addEventListener('click', async () => {
+      const cfg = JSON.stringify({
+        mcpServers: {
+          openwiki: {
+            url: `${window.location.origin}/mcp`
+          }
         }
-        loadProjectDefaultsAndTokens();
-      } catch (err) { showAlert(err.message, 'error'); }
+      }, null, 2);
+      try {
+        await navigator.clipboard.writeText(cfg);
+        showAlert('已复制免 Token 的 MCP 客户端配置到剪贴板！', 'success');
+      } catch (_) {
+        prompt('请复制以下 MCP 配置：', cfg);
+      }
     });
   }
+
+  // Standalone Knowledge Git Settings Tab
+  const kgTypeSel = document.getElementById('kgTargetTypeSelect');
+  const kgIdSel = document.getElementById('kgTargetIdSelect');
+  const kgGitUrl = document.getElementById('kgGitUrlInput');
+  const kgGitBranch = document.getElementById('kgGitBranchInput');
+  const kgAlertEl = document.getElementById('kgAlert');
+  const kgDocsListEl = document.getElementById('kgDocsList');
+  let kgReposCache = [];
+  let kgProjectsCache = [];
+
+  function showKgAlert(msg, type = 'success') {
+    if (!kgAlertEl) return;
+    kgAlertEl.className = `alert alert-${type}`;
+    kgAlertEl.textContent = msg;
+    kgAlertEl.style.display = 'block';
+  }
+
+  async function loadKgTargetDetail() {
+    const t = kgTypeSel?.value || 'repo';
+    const id = kgIdSel?.value || '';
+    if (!id) return;
+    if (t === 'repo') {
+      try {
+        const kg = await API.getRepoKnowledgeGit(id);
+        if (kgGitUrl) kgGitUrl.value = kg.knowledge_git_url || '';
+        if (kgGitBranch) kgGitBranch.value = kg.knowledge_branch || 'main';
+      } catch (_) {}
+      try {
+        const pages = await API.listRepoCustomPages(id);
+        if (kgDocsListEl) {
+          kgDocsListEl.innerHTML = pages.length
+            ? `<div style="font-weight:600; margin-bottom:0.4rem;">已配置静态/自定义文档 (${pages.length})：</div>` +
+              pages.map(p => `<div style="padding:0.35rem 0.6rem; border:1px solid var(--border-color); border-radius:6px; margin-bottom:0.3rem; display:flex; justify-content:space-between;">
+                <span><strong>${API.escapeHTML(p.title || p.doc_path)}</strong> <code>${API.escapeHTML(p.doc_path)}</code></span>
+                <span class="badge">${API.escapeHTML(p.kind || 'human_static')}</span>
+              </div>`).join('')
+            : '<span style="color:var(--text-secondary);">暂无静态/自定义文档</span>';
+        }
+      } catch (_) {}
+    } else {
+      const proj = kgProjectsCache.find(p => p.id === id);
+      if (kgGitUrl) kgGitUrl.value = (proj && proj.knowledge_git_url) || '';
+      if (kgGitBranch) kgGitBranch.value = (proj && proj.knowledge_branch) || 'main';
+      try {
+        const res = await API.getProjectCustomDocs(id);
+        const docs = res.docs || [];
+        if (kgDocsListEl) {
+          kgDocsListEl.innerHTML = docs.length
+            ? `<div style="font-weight:600; margin-bottom:0.4rem;">已配置项目静态文档 (${docs.length})：</div>` +
+              docs.map(d => `<div style="padding:0.35rem 0.6rem; border:1px solid var(--border-color); border-radius:6px; margin-bottom:0.3rem; display:flex; justify-content:space-between;">
+                <span><strong>${API.escapeHTML(d.title || d.doc_path)}</strong> <code>${API.escapeHTML(d.doc_path)}</code></span>
+                <span class="badge">${API.escapeHTML(d.owner || 'doc')}</span>
+              </div>`).join('')
+            : '<span style="color:var(--text-secondary);">暂无项目静态文档</span>';
+        }
+      } catch (_) {}
+    }
+  }
+
+  function renderKgTargetOptions() {
+    if (!kgIdSel) return;
+    const t = kgTypeSel?.value || 'repo';
+    const items = t === 'repo' ? kgReposCache : kgProjectsCache;
+    kgIdSel.innerHTML = items.length
+      ? items.map(it => `<option value="${API.escapeHTML(it.id)}">${API.escapeHTML(it.name || it.id)} (${API.escapeHTML(it.id)})</option>`).join('')
+      : '<option value="">暂无可用目标</option>';
+    loadKgTargetDetail();
+  }
+
+  async function refreshKgTargets() {
+    try {
+      const [reposRes, projsRes] = await Promise.all([
+        API.getRepos().catch(() => []),
+        API.getProjects().catch(() => [])
+      ]);
+      kgReposCache = Array.isArray(reposRes) ? reposRes : (reposRes.repos || []);
+      kgProjectsCache = Array.isArray(projsRes) ? projsRes : (projsRes.projects || []);
+      renderKgTargetOptions();
+    } catch (_) {}
+  }
+
+  kgTypeSel?.addEventListener('change', renderKgTargetOptions);
+  kgIdSel?.addEventListener('change', loadKgTargetDetail);
+  document.getElementById('kgRefreshTargetsBtn')?.addEventListener('click', refreshKgTargets);
+
+  document.getElementById('kgSyncGitBtn')?.addEventListener('click', async () => {
+    const t = kgTypeSel?.value || 'repo';
+    const id = kgIdSel?.value || '';
+    if (!id) return;
+    const url = kgGitUrl?.value.trim() || '';
+    const branch = kgGitBranch?.value.trim() || 'main';
+    try {
+      if (t === 'repo') {
+        const res = await API.syncRepoKnowledgeGit(id, url, branch);
+        showKgAlert(url ? `单仓 [${id}] 外部知识库已同步（${res.ingested_count ?? res.synced_files ?? 0} 篇文档，0-Token）！` : '已清空知识库 Git 配置。');
+      } else {
+        const res = await API.syncProjectKnowledgeGit(id, url, branch);
+        showKgAlert(url ? `项目 [${id}] 外部知识库已同步（${res.synced_files ?? 0} 篇文档已物化，0-Token）！` : '已清空项目知识库 Git 配置。');
+      }
+      await refreshKgTargets();
+      if (kgIdSel) kgIdSel.value = id;
+      await loadKgTargetDetail();
+    } catch (err) {
+      showKgAlert(err.message, 'error');
+    }
+  });
+
+  async function handleKgBatchUpload(fileList) {
+    const t = kgTypeSel?.value || 'repo';
+    const id = kgIdSel?.value || '';
+    if (!id || !fileList?.length) return;
+    const files = Array.from(fileList).filter(f => /\.(md|markdown|txt)$/i.test(f.name));
+    if (!files.length) { showKgAlert('请选择 .md / .markdown / .txt 文件', 'error'); return; }
+    try {
+      if (t === 'repo') {
+        const pages = await Promise.all(files.map(async f => ({
+          doc_path: `knowledge/${(f.webkitRelativePath || f.name).replace(/^\/+/, '')}`,
+          title: f.name.replace(/\.(md|markdown|txt)$/i, ''),
+          kind: 'human_static',
+          owner: 'batch-upload',
+          review_cycle_days: 90,
+          static_content: await f.text()
+        })));
+        const res = await API.batchSaveRepoCustomPages(id, pages);
+        showKgAlert(`单仓批量导入成功：${res.saved_count ?? pages.length} 篇文档！`);
+      } else {
+        const docs = await Promise.all(files.map(async f => ({
+          doc_path: `knowledge/${(f.webkitRelativePath || f.name).replace(/^\/+/, '')}`,
+          title: f.name.replace(/\.(md|markdown|txt)$/i, ''),
+          owner: 'batch-upload',
+          review_cycle_days: 90,
+          content: await f.text()
+        })));
+        const res = await API.batchSaveProjectCustomDocs(id, docs);
+        showKgAlert(`项目批量导入成功：${res.saved_count ?? docs.length} 篇文档！`);
+      }
+      loadKgTargetDetail();
+    } catch (err) {
+      showKgAlert(err.message, 'error');
+    }
+  }
+  const kgBatchFilesBtn = document.getElementById('kgBatchFilesBtn');
+  const kgBatchFilesInput = document.getElementById('kgBatchFilesInput');
+  if (kgBatchFilesBtn && kgBatchFilesInput) {
+    kgBatchFilesBtn.addEventListener('click', () => { kgBatchFilesInput.value = ''; kgBatchFilesInput.click(); });
+    kgBatchFilesInput.addEventListener('change', () => handleKgBatchUpload(kgBatchFilesInput.files));
+  }
+  const kgBatchDirBtn = document.getElementById('kgBatchDirBtn');
+  const kgBatchDirInput = document.getElementById('kgBatchDirInput');
+  if (kgBatchDirBtn && kgBatchDirInput) {
+    kgBatchDirBtn.addEventListener('click', () => { kgBatchDirInput.value = ''; kgBatchDirInput.click(); });
+    kgBatchDirInput.addEventListener('change', () => handleKgBatchUpload(kgBatchDirInput.files));
+  }
+  refreshKgTargets();
 
   refreshBatchStatus();
   loadProjectDefaultsAndTokens();

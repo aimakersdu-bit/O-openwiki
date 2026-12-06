@@ -402,6 +402,50 @@
       </div>
     </section>
 
+    <!-- Standalone Tab: External Knowledge Git Repo & Batch Upload -->
+    <section class="card" id="knowledgeGitSection" style="margin-top: 1.5rem; border-left: 4px solid #8b5cf6;">
+      <div class="dashboard-header" style="flex-wrap: wrap; gap: 0.75rem;">
+        <div>
+          <h2>📚 外部知识库 Git 仓库配置与批量导入</h2>
+          <p class="subtitle">独立配置单仓或微服务项目的外部知识库 Git 地址与分支（自动保留子目录同步多篇 .md 与图片），支持多文件/目录 0-Token 秒级批量导入</p>
+        </div>
+        <button type="button" id="kgRefreshTargetsBtn" class="btn btn-secondary btn-sm">🔄 刷新列表</button>
+      </div>
+      <div id="kgAlert" class="alert" style="display:none; margin-top:0.75rem;"></div>
+      <div style="display:grid; grid-template-columns: 180px 1fr; gap:0.75rem; margin-top:1rem;">
+        <div class="form-group">
+          <label for="kgTargetTypeSelect">目标类型</label>
+          <select id="kgTargetTypeSelect" style="width:100%; padding:0.5rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+            <option value="repo">📦 单仓 (Repo)</option>
+            <option value="project">🏢 多仓项目 (Project)</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="kgTargetIdSelect">选择仓库 / 项目</label>
+          <select id="kgTargetIdSelect" style="width:100%; padding:0.5rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);"></select>
+        </div>
+      </div>
+      <div style="display:grid; grid-template-columns: 1fr 140px auto; gap:0.75rem; margin-top:0.75rem; align-items:end;">
+        <div class="form-group" style="margin-bottom:0;">
+          <label for="kgGitUrlInput">知识库 Git 仓库地址 (knowledge_git_url)</label>
+          <input type="text" id="kgGitUrlInput" placeholder="https://git.example.com/org/team-knowledge.git" style="width:100%; padding:0.5rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+        </div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label for="kgGitBranchInput">分支</label>
+          <input type="text" id="kgGitBranchInput" value="main" placeholder="main" style="width:100%; padding:0.5rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+        </div>
+        <button type="button" id="kgSyncGitBtn" class="btn btn-primary">🔄 保存并同步知识库 (0-Token)</button>
+      </div>
+      <div style="margin-top:1rem; padding-top:1rem; border-top:1px solid var(--border-color); display:flex; align-items:center; gap:0.75rem; flex-wrap:wrap;">
+        <input type="file" id="kgBatchFilesInput" multiple accept=".md,.markdown,.txt" style="display:none;">
+        <input type="file" id="kgBatchDirInput" webkitdirectory directory multiple style="display:none;">
+        <button type="button" id="kgBatchFilesBtn" class="btn btn-secondary btn-sm">📄 批量选择多篇 .md 上传</button>
+        <button type="button" id="kgBatchDirBtn" class="btn btn-secondary btn-sm">📁 选择本地知识库目录上传</button>
+        <span style="font-size:0.85rem; color:var(--text-secondary);">支持保留相对目录结构批量导入至 <code>openwiki/knowledge/</code>，0-Token 秒级发布</span>
+      </div>
+      <div id="kgDocsList" style="margin-top:1rem; font-size:0.85rem;"></div>
+    </section>
+
     <!-- Super Admin Section 1: LLM Quota & Dynamic Rate Limit Settings -->
     <section class="card super-admin-only" id="quotaSection"
       style="margin-top: 1.5rem; border-left: 4px solid #f59e0b;">
@@ -505,12 +549,12 @@
       </form>
     </section>
 
-    <!-- Plan 3: Project Defaults & MCP Token Management -->
+    <!-- Plan 3: Project Defaults & Open MCP Access -->
     <section class="card" id="projectDefaultsSection" style="margin-top: 1.5rem; border-left: 4px solid #10b981;">
       <div class="dashboard-header">
         <div>
-          <h2>🧩 多仓联邦工作区默认策略与 MCP Token 权限管理</h2>
-          <p class="subtitle">全局默认工作区模式（二级摘要 digest / 软链 symlink）、每日 05:30 脏项目自动聚合，以及按业务域隔离的 MCP Bearer Token 签发与吊销</p>
+          <h2>🧩 多仓联邦工作区默认策略与 MCP 开放接入</h2>
+          <p class="subtitle">全局默认工作区模式（二级摘要 digest / 软链 symlink）、每日 05:30 脏项目自动聚合，以及免 Token 的全员开放 MCP 服务接入端点</p>
         </div>
       </div>
       <div
@@ -535,23 +579,23 @@
       </div>
 
       <div style="margin-top:1.25rem; padding-top:1rem; border-top:1px solid var(--border-color, #334155);">
-        <h3 style="margin-bottom:0.5rem; font-size:1rem;">🔑 MCP Bearer Token 生命周期管理</h3>
-        <div style="display:grid; grid-template-columns: 1fr 140px 1fr auto; gap:0.5rem; margin-bottom:0.75rem;">
-          <input type="text" id="mcpTokenNameInput" placeholder="Token 名称，如 cursor-fin-dev"
-            style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
-          <select id="mcpTokenRoleInput"
-            style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
-            <option value="viewer">viewer（域内只读）</option>
-            <option value="group_leader">group_leader（域管理员）</option>
-            <option value="super_admin">super_admin（全局）</option>
-          </select>
-          <input type="text" id="mcpTokenDomainsInput" placeholder="授权域（逗号分隔，如 finance,risk）"
-            style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
-          <button type="button" id="createMCPTokenBtn" class="btn btn-primary btn-sm">➕ 签发 Token</button>
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.5rem;">
+          <h3 style="margin:0; font-size:1rem;">🌐 MCP 开放接入（免 Token 权限，全员可访问）</h3>
+          <button type="button" id="copyMcpConfigBtn" class="btn btn-secondary btn-sm">📋 复制 Cursor / Claude MCP 配置</button>
         </div>
-        <div id="mcpTokenCreatedBanner" class="alert alert-success"
-          style="display:none; margin-bottom:0.75rem; font-family:monospace; word-break:break-all;"></div>
-        <div id="mcpTokensList" style="font-size:0.85rem;"></div>
+        <p style="font-size:0.85rem; color:var(--text-secondary); margin-bottom:0.6rem;">
+          MCP 服务已开启开放访问模式，无需签发或配置 Bearer Token，团队成员均可直接在 AI IDE 中连接使用：
+        </p>
+        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap:0.75rem;">
+          <div style="padding:0.6rem 0.8rem; border:1px solid var(--border-color); border-radius:6px; background:var(--bg-primary); font-size:0.85rem;">
+            <div style="color:var(--text-secondary); font-size:0.78rem;">Streamable HTTP (推荐)</div>
+            <code id="mcpStreamableUrl">/mcp</code>
+          </div>
+          <div style="padding:0.6rem 0.8rem; border:1px solid var(--border-color); border-radius:6px; background:var(--bg-primary); font-size:0.85rem;">
+            <div style="color:var(--text-secondary); font-size:0.78rem;">Legacy SSE</div>
+            <code id="mcpSseUrl">/mcp/sse</code>
+          </div>
+        </div>
       </div>
     </section>
 

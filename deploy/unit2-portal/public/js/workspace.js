@@ -525,12 +525,14 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('wsHubProjectsBtn').className = 'ws-btn ws-btn-primary ws-btn-sm';
     document.getElementById('wsHubReposBtn').className = 'ws-btn ws-btn-sm';
     renderHubCards();
+    renderWsKgTargets();
   });
   document.getElementById('wsHubReposBtn')?.addEventListener('click', () => {
     hubMode = 'repos';
     document.getElementById('wsHubReposBtn').className = 'ws-btn ws-btn-primary ws-btn-sm';
     document.getElementById('wsHubProjectsBtn').className = 'ws-btn ws-btn-sm';
     renderHubCards();
+    renderWsKgTargets();
   });
 
   // Surface 3: Scope Inspector & Custom Page Recommender
@@ -653,6 +655,134 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  // Surface 4: Standalone Knowledge Git Config & Batch Upload
+  const wsKgType = document.getElementById('wsKgTargetType');
+  const wsKgId = document.getElementById('wsKgTargetId');
+  const wsKgUrl = document.getElementById('wsKgGitUrl');
+  const wsKgBranch = document.getElementById('wsKgGitBranch');
+  const wsKgStatus = document.getElementById('wsKgStatusText');
+  const wsKgDocs = document.getElementById('wsKgDocsList');
+
+  async function loadWsKgDetail() {
+    const t = wsKgType?.value || 'repo';
+    const id = wsKgId?.value || '';
+    if (!id) return;
+    if (t === 'repo') {
+      try {
+        const kg = await API.getRepoKnowledgeGit(id);
+        if (wsKgUrl) wsKgUrl.value = kg.knowledge_git_url || '';
+        if (wsKgBranch) wsKgBranch.value = kg.knowledge_branch || 'main';
+      } catch (_) {}
+      try {
+        const pages = await API.listRepoCustomPages(id);
+        if (wsKgDocs) {
+          wsKgDocs.innerHTML = pages.length
+            ? pages.map(p => `<div style="display:flex; justify-content:space-between; padding:6px 8px; border:1px solid var(--ws-border); border-radius:6px; font-size:12px;">
+                <span><strong>${API.escapeHTML(p.title || p.doc_path)}</strong> <code>${API.escapeHTML(p.doc_path)}</code></span>
+                <span class="ws-pill">${API.escapeHTML(p.kind || 'human_static')}</span>
+              </div>`).join('')
+            : '<div style="font-size:12px; color:var(--ws-muted);">暂无静态/自定义文档</div>';
+        }
+      } catch (_) {}
+    } else {
+      const proj = allProjects.find(p => p.id === id);
+      if (wsKgUrl) wsKgUrl.value = (proj && proj.knowledge_git_url) || '';
+      if (wsKgBranch) wsKgBranch.value = (proj && proj.knowledge_branch) || 'main';
+      try {
+        const res = await API.getProjectCustomDocs(id);
+        const docs = res.docs || [];
+        if (wsKgDocs) {
+          wsKgDocs.innerHTML = docs.length
+            ? docs.map(d => `<div style="display:flex; justify-content:space-between; padding:6px 8px; border:1px solid var(--ws-border); border-radius:6px; font-size:12px;">
+                <span><strong>${API.escapeHTML(d.title || d.doc_path)}</strong> <code>${API.escapeHTML(d.doc_path)}</code></span>
+                <span class="ws-pill">${API.escapeHTML(d.owner || 'doc')}</span>
+              </div>`).join('')
+            : '<div style="font-size:12px; color:var(--ws-muted);">暂无项目静态文档</div>';
+        }
+      } catch (_) {}
+    }
+  }
+
+  function renderWsKgTargets() {
+    if (!wsKgId) return;
+    const t = wsKgType?.value || 'repo';
+    const items = t === 'repo' ? allRepos : allProjects;
+    wsKgId.innerHTML = items.length
+      ? items.map(it => `<option value="${API.escapeHTML(it.id)}">${API.escapeHTML(it.name || it.id)} (${API.escapeHTML(it.id)})</option>`).join('')
+      : '<option value="">暂无可用目标</option>';
+    loadWsKgDetail();
+  }
+
+  wsKgType?.addEventListener('change', renderWsKgTargets);
+  wsKgId?.addEventListener('change', loadWsKgDetail);
+
+  document.getElementById('wsKgSyncBtn')?.addEventListener('click', async () => {
+    const t = wsKgType?.value || 'repo';
+    const id = wsKgId?.value || '';
+    if (!id) return;
+    const url = wsKgUrl?.value.trim() || '';
+    const branch = wsKgBranch?.value.trim() || 'main';
+    try {
+      if (t === 'repo') {
+        const res = await API.syncRepoKnowledgeGit(id, url, branch);
+        const msg = url ? `已同步 ${res.ingested_count ?? res.synced_files ?? 0} 篇文档（0-Token）` : '已清空配置';
+        if (wsKgStatus) wsKgStatus.textContent = msg;
+        showToast(msg);
+      } else {
+        const res = await API.syncProjectKnowledgeGit(id, url, branch);
+        const msg = url ? `项目已同步 ${res.synced_files ?? 0} 篇文档（0-Token）` : '已清空配置';
+        if (wsKgStatus) wsKgStatus.textContent = msg;
+        showToast(msg);
+      }
+      loadWsKgDetail();
+    } catch (err) { showToast(err.message); }
+  });
+
+  async function handleWsKgBatch(fileList) {
+    const t = wsKgType?.value || 'repo';
+    const id = wsKgId?.value || '';
+    if (!id || !fileList?.length) return;
+    const files = Array.from(fileList).filter(f => /\.(md|markdown|txt)$/i.test(f.name));
+    if (!files.length) { showToast('请选择 .md / .markdown / .txt 文件'); return; }
+    try {
+      if (t === 'repo') {
+        const pages = await Promise.all(files.map(async f => ({
+          doc_path: `knowledge/${(f.webkitRelativePath || f.name).replace(/^\/+/, '')}`,
+          title: f.name.replace(/\.(md|markdown|txt)$/i, ''),
+          kind: 'human_static',
+          owner: 'workspace-batch',
+          review_cycle_days: 90,
+          static_content: await f.text()
+        })));
+        const res = await API.batchSaveRepoCustomPages(id, pages);
+        showToast(`批量导入 ${res.saved_count ?? pages.length} 篇文档成功`);
+      } else {
+        const docs = await Promise.all(files.map(async f => ({
+          doc_path: `knowledge/${(f.webkitRelativePath || f.name).replace(/^\/+/, '')}`,
+          title: f.name.replace(/\.(md|markdown|txt)$/i, ''),
+          owner: 'workspace-batch',
+          review_cycle_days: 90,
+          content: await f.text()
+        })));
+        const res = await API.batchSaveProjectCustomDocs(id, docs);
+        showToast(`项目批量导入 ${res.saved_count ?? docs.length} 篇文档成功`);
+      }
+      loadWsKgDetail();
+    } catch (err) { showToast(err.message); }
+  }
+  const wsKgFilesBtn = document.getElementById('wsKgBatchFilesBtn');
+  const wsKgFilesIn = document.getElementById('wsKgBatchFiles');
+  if (wsKgFilesBtn && wsKgFilesIn) {
+    wsKgFilesBtn.addEventListener('click', () => { wsKgFilesIn.value = ''; wsKgFilesIn.click(); });
+    wsKgFilesIn.addEventListener('change', () => handleWsKgBatch(wsKgFilesIn.files));
+  }
+  const wsKgDirBtn = document.getElementById('wsKgBatchDirBtn');
+  const wsKgDirIn = document.getElementById('wsKgBatchDir');
+  if (wsKgDirBtn && wsKgDirIn) {
+    wsKgDirBtn.addEventListener('click', () => { wsKgDirIn.value = ''; wsKgDirIn.click(); });
+    wsKgDirIn.addEventListener('change', () => handleWsKgBatch(wsKgDirIn.files));
+  }
+
   // Bootstrap all data
   async function bootstrap() {
     try {
@@ -694,6 +824,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     renderHubCards();
+    renderWsKgTargets();
     // Auto-select first ready repo (prefer O-feishu or first completed repo)
     const preferred = allRepos.find(r => r.id === 'O-feishu') || allRepos.find(r => r.task_status === 'completed') || allRepos[0];
     if (preferred) {

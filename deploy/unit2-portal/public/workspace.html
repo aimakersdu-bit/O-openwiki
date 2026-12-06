@@ -26,6 +26,7 @@
       <button class="ws-tab-btn active" data-ws-tab="reader">📖 1. 沉浸式阅读器 + Ask AI</button>
       <button class="ws-tab-btn" data-ws-tab="hub">🔍 2. 知识中心 &amp; ⌘K 联邦检索</button>
       <button class="ws-tab-btn" data-ws-tab="planner">🎯 3. 自定义 Wiki &amp; Scope 体检</button>
+      <button class="ws-tab-btn" data-ws-tab="knowledgegit">📚 4. 知识库 Git 配置</button>
     </nav>
 
     <div id="navbarUser" style="font-size:12px; color:var(--ws-muted);"></div>
@@ -196,6 +197,40 @@
             当前仓库自定义页面（<code>repo_custom_pages</code>）：</div>
           <div id="wsExistingCustomList" style="display:flex; flex-direction:column; gap:6px;"></div>
         </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- =================================================================== -->
+  <!-- SURFACE 4: STANDALONE KNOWLEDGE GIT REPO & BATCH UPLOAD             -->
+  <!-- =================================================================== -->
+  <section id="ws-panel-knowledgegit" class="ws-panel ws-hidden">
+    <div class="ws-hub-container">
+      <div class="ws-card-box">
+        <h3 style="margin:0 0 6px 0;">📚 外部知识库 Git 仓库配置与多文档批量导入</h3>
+        <p style="font-size:12.5px; color:var(--ws-muted); margin:0 0 14px 0;">
+          为单仓或微服务项目独立绑定外部知识库 Git 仓库（自动保留子目录同步多篇 .md 与图片），或批量上传多文件/目录，0-Token 秒级发布至 <code>openwiki/knowledge/</code>。
+        </p>
+        <div style="display:grid; grid-template-columns:180px 1fr; gap:10px; margin-bottom:10px;">
+          <select id="wsKgTargetType" class="ws-input">
+            <option value="repo">📦 单仓 (Repo)</option>
+            <option value="project">🏢 多仓项目 (Project)</option>
+          </select>
+          <select id="wsKgTargetId" class="ws-input"></select>
+        </div>
+        <div style="display:grid; grid-template-columns:1fr 120px auto; gap:10px; margin-bottom:12px;">
+          <input id="wsKgGitUrl" class="ws-input" type="text" placeholder="https://git.example.com/org/team-knowledge.git" />
+          <input id="wsKgGitBranch" class="ws-input" type="text" value="main" placeholder="分支" />
+          <button id="wsKgSyncBtn" class="ws-btn ws-btn-primary">🔄 保存并同步知识库</button>
+        </div>
+        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding-top:10px; border-top:1px solid var(--ws-border);">
+          <input type="file" id="wsKgBatchFiles" multiple accept=".md,.markdown,.txt" style="display:none;" />
+          <input type="file" id="wsKgBatchDir" webkitdirectory directory multiple style="display:none;" />
+          <button id="wsKgBatchFilesBtn" class="ws-btn ws-btn-sm">📄 批量选择多篇 .md 上传</button>
+          <button id="wsKgBatchDirBtn" class="ws-btn ws-btn-sm">📁 选择本地知识库目录上传</button>
+          <span id="wsKgStatusText" style="font-size:12px; color:var(--ws-muted);"></span>
+        </div>
+        <div id="wsKgDocsList" style="margin-top:12px; display:flex; flex-direction:column; gap:6px;"></div>
       </div>
     </div>
   </section>

@@ -163,10 +163,10 @@ func (s *Server) mcpAuthRequired() bool {
 }
 
 func (s *Server) authorizeProject(ctx context.Context, proj *db.Project) bool {
-	caller := CallerFromContext(ctx)
-	if caller == nil && !s.mcpAuthRequired() {
-		caller = &CallerIdentity{UserID: "anonymous", Role: "viewer"}
+	if !s.mcpAuthRequired() {
+		return proj != nil
 	}
+	caller := CallerFromContext(ctx)
 	return AuthorizeProjectAccess(caller, proj)
 }
 
