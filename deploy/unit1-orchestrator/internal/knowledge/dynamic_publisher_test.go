@@ -4,9 +4,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/openwiki/orchestrator/internal/db"
 )
 
 func initBareRepo(t *testing.T) string {
@@ -83,5 +86,74 @@ func TestDynamicGitPublisher_ConcurrentCoalesceNoConflict(t *testing.T) {
 		if _, err := os.Stat(skipped); !os.IsNotExist(err) {
 			t.Fatalf("expected knowledge/ subdir to be skipped, but found %s", skipped)
 		}
+	}
+}
+
+func TestDynamicGitPublisher_CoalesceAndBatchCallback(t *testing.T) {
+	bare := initBareRepo(t)
+	tmp := t.TempDir()
+	hubBase := filepath.Join(tmp, "hub")
+
+	pub := NewDynamicGitPublisher(hubBase, 5*time.Second)
+	pub.Configure(true, bare, "main")
+
+	var mu sync.Mutex
+	var gotEvents []DynamicPublishEvent
+	var gotDiff map[string]string
+	pub.SetOnBatchPublished(func(events []DynamicPublishEvent, diffByScope map[string]string) {
+		mu.Lock()
+		defer mu.Unlock()
+		gotEvents = append([]DynamicPublishEvent(nil), events...)
+		gotDiff = diffByScope
+	})
+
+	pub.Start()
+	defer pub.Stop()
+
+	wikiDir1 := writeTestWikiDir(t, tmp, "w1", "# Repo X v1\n")
+	wikiDir2 := writeTestWikiDir(t, tmp, "w2", "# Repo X v2\n")
+	if err := os.WriteFile(filepath.Join(wikiDir2, "api.md"), []byte("# API\n"), 0o644); err != nil {
+		t.Fatalf("write api.md failed: %v", err)
+	}
+
+	pub.Enqueue(DynamicPublishEvent{
+		ScopeType:    "repo",
+		ScopeID:      "repo-x",
+		WikiDir:      wikiDir1,
+		CommitSHA:    "sha1",
+		ChangedFiles: []string{"overview.md"},
+		PagesUpdated: 1,
+	})
+	pub.Enqueue(DynamicPublishEvent{
+		ScopeType:    "repo",
+		ScopeID:      "repo-x",
+		WikiDir:      wikiDir2,
+		CommitSHA:    "sha2",
+		ChangedFiles: []string{"overview.md", "api.md"},
+		PagesUpdated: 2,
+	})
+
+	if err := pub.FlushNow(); err != nil {
+		t.Fatalf("FlushNow failed: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(gotEvents) != 1 {
+		t.Fatalf("expected 1 coalesced event, got %d", len(gotEvents))
+	}
+	ev := gotEvents[0]
+	if ev.ScopeID != "repo-x" || ev.CommitSHA != "sha2" || ev.PagesUpdated != 3 {
+		t.Fatalf("unexpected coalesced event: %+v", ev)
+	}
+	if len(ev.ChangedFiles) != 2 {
+		t.Fatalf("expected 2 unioned ChangedFiles, got %v", ev.ChangedFiles)
+	}
+	diff := gotDiff["repos/repo-x"]
+	if diff == "" || !strings.Contains(diff, "Repo X v2") {
+		t.Fatalf("expected diffByScope[repos/repo-x] to contain diff excerpt, got %q", diff)
+	}
+	if len(diff) > db.MaxDiffExcerptBytes {
+		t.Fatalf("expected diff <= %d bytes, got %d", db.MaxDiffExcerptBytes, len(diff))
 	}
 }

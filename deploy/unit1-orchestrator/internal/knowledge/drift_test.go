@@ -85,3 +85,61 @@ func TestMatchDriftRules(t *testing.T) {
 		t.Fatalf("expected doc last reviewed 2026-11-15 with 90d cycle NOT to be expired at 2026-12-06")
 	}
 }
+
+func TestShouldTriggerDrift_WatchReposAndDynamicDocs(t *testing.T) {
+	projectDoc := db.StaticKnowledgeDoc{
+		ID:                   "proj-doc-1",
+		ScopeType:            "project",
+		ScopeID:              "proj-pay",
+		WatchMode:            "strict",
+		WatchReposJSON:       `["repo-a","repo-b"]`,
+		WatchDynamicDocsJSON: `["architecture.md","api/**"]`,
+	}
+
+	// Matching repo and matching dynamic doc glob -> triggers.
+	if !ShouldTriggerDrift(projectDoc, DynamicUpdateSignal{
+		RepoID:             "repo-a",
+		UpdatedDynamicDocs: []string{"api/auth.md"},
+		PagesUpdated:       1,
+	}) {
+		t.Fatalf("expected watch_repos + watch_dynamic_docs glob match to trigger")
+	}
+
+	// Non-matching repo -> does not trigger even if dynamic doc matches.
+	if ShouldTriggerDrift(projectDoc, DynamicUpdateSignal{
+		RepoID:             "repo-c",
+		UpdatedDynamicDocs: []string{"architecture.md"},
+		PagesUpdated:       1,
+	}) {
+		t.Fatalf("expected non-matching watch_repos NOT to trigger")
+	}
+
+	// Matching repo, non-matching dynamic doc -> does not trigger.
+	if ShouldTriggerDrift(projectDoc, DynamicUpdateSignal{
+		RepoID:             "repo-b",
+		UpdatedDynamicDocs: []string{"changelog.md"},
+		PagesUpdated:       1,
+	}) {
+		t.Fatalf("expected non-matching watch_dynamic_docs NOT to trigger")
+	}
+
+	// Boolean watch_dynamic_docs ("true") in strict mode -> triggers when dynamic docs updated.
+	boolDoc := db.StaticKnowledgeDoc{
+		ID:                   "doc-bool-dyn",
+		WatchMode:            "strict",
+		WatchDynamicDocsJSON: "true",
+	}
+	if !ShouldTriggerDrift(boolDoc, DynamicUpdateSignal{
+		RepoID:             "repo-a",
+		UpdatedDynamicDocs: []string{"overview.md"},
+		PagesUpdated:       1,
+	}) {
+		t.Fatalf("expected watch_dynamic_docs=true to trigger on dynamic update")
+	}
+	if ShouldTriggerDrift(boolDoc, DynamicUpdateSignal{
+		RepoID:       "repo-a",
+		PagesUpdated: 0,
+	}) {
+		t.Fatalf("expected watch_dynamic_docs=true NOT to trigger when PagesUpdated == 0 and no UpdatedDynamicDocs")
+	}
+}

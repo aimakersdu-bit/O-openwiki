@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -35,6 +36,7 @@ type DynamicPublishEvent struct {
 // and publishes them to the configured dynamic knowledge Git repository without push conflicts.
 type DynamicGitPublisher struct {
 	mu               sync.Mutex
+	publishMu        sync.Mutex
 	hubBase          string
 	dynamicHubDir    string
 	debounceWindow   time.Duration
@@ -46,6 +48,7 @@ type DynamicGitPublisher struct {
 	stopCh           chan struct{}
 	doneCh           chan struct{}
 	started          bool
+	stopping         bool
 	onBatchPublished func(events []DynamicPublishEvent, diffByScope map[string]string)
 }
 
@@ -93,6 +96,7 @@ func (p *DynamicGitPublisher) Start() {
 		return
 	}
 	p.started = true
+	p.stopping = false
 	p.stopCh = make(chan struct{})
 	p.doneCh = make(chan struct{})
 	go p.loop(p.stopCh, p.doneCh)
@@ -105,13 +109,19 @@ func (p *DynamicGitPublisher) Stop() {
 		p.mu.Unlock()
 		return
 	}
-	stopCh := p.stopCh
 	doneCh := p.doneCh
-	p.started = false
+	if !p.stopping {
+		p.stopping = true
+		close(p.stopCh)
+	}
 	p.mu.Unlock()
 
-	close(stopCh)
 	<-doneCh
+
+	p.mu.Lock()
+	p.started = false
+	p.stopping = false
+	p.mu.Unlock()
 }
 
 // Enqueue queues a dynamic publish event for coalesced publishing.
@@ -119,7 +129,8 @@ func (p *DynamicGitPublisher) Enqueue(ev DynamicPublishEvent) {
 	select {
 	case p.eventsCh <- ev:
 	default:
-		// Buffer full; drop to avoid blocking caller.
+		log.Printf("[dynamic-git-publisher] event buffer full (%d); dropping event for %s/%s",
+			dynamicEventBufferCap, ev.ScopeType, ev.ScopeID)
 	}
 }
 
@@ -127,11 +138,15 @@ func (p *DynamicGitPublisher) Enqueue(ev DynamicPublishEvent) {
 func (p *DynamicGitPublisher) FlushNow() error {
 	p.mu.Lock()
 	started := p.started
+	stopping := p.stopping
 	stopCh := p.stopCh
 	doneCh := p.doneCh
 	p.mu.Unlock()
 
-	if !started {
+	if !started || stopping {
+		if doneCh != nil {
+			<-doneCh
+		}
 		pending := make(map[string]DynamicPublishEvent)
 		p.drainEvents(pending)
 		return p.publishBatch(pending)
@@ -146,7 +161,12 @@ func (p *DynamicGitPublisher) FlushNow() error {
 	case <-doneCh:
 		return nil
 	}
-	return <-reply
+	select {
+	case err := <-reply:
+		return err
+	case <-doneCh:
+		return nil
+	}
 }
 
 func (p *DynamicGitPublisher) loop(stopCh <-chan struct{}, doneCh chan<- struct{}) {
@@ -195,7 +215,9 @@ func (p *DynamicGitPublisher) loop(stopCh <-chan struct{}, doneCh chan<- struct{
 			timerC = nil
 			p.drainEvents(pending)
 			if len(pending) > 0 {
-				_ = p.publishBatch(pending)
+				if err := p.publishBatch(pending); err != nil {
+					log.Printf("[dynamic-git-publisher] batch publish failed: %v", err)
+				}
 				pending = make(map[string]DynamicPublishEvent)
 			}
 
@@ -210,7 +232,9 @@ func (p *DynamicGitPublisher) loop(stopCh <-chan struct{}, doneCh chan<- struct{
 			stopTimer()
 			p.drainEvents(pending)
 			if len(pending) > 0 {
-				_ = p.publishBatch(pending)
+				if err := p.publishBatch(pending); err != nil {
+					log.Printf("[dynamic-git-publisher] batch publish failed: %v", err)
+				}
 			}
 			return
 		}
@@ -271,6 +295,9 @@ func (p *DynamicGitPublisher) publishBatch(pending map[string]DynamicPublishEven
 	if len(pending) == 0 {
 		return nil
 	}
+
+	p.publishMu.Lock()
+	defer p.publishMu.Unlock()
 
 	p.mu.Lock()
 	enabled := p.enabled
@@ -420,9 +447,8 @@ func copyFileContents(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	defer out.Close()
-
 	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
 		return err
 	}
 	return out.Close()
