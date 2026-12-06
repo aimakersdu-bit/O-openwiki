@@ -85,6 +85,9 @@ function readMeta(raw: RawMeta): WikiMeta {
     title: scalar(raw.title),
     description: scalar(raw.description),
     tags: Array.isArray(raw.tags) ? raw.tags : undefined,
+    source: scalar(raw.source),
+    owner: scalar(raw.owner),
+    reviewedAt: scalar(raw.reviewed_at),
   };
 }
 
@@ -136,6 +139,7 @@ async function collectMarkdown(
     const full = path.resolve(dir, entry.name);
     if (full !== wikiRoot && !full.startsWith(wikiRoot + path.sep)) continue;
     if (entry.isDirectory()) {
+      if (entry.name.startsWith(".")) continue;
       await collectMarkdown(full, wikiRoot, out);
     } else if (
       entry.isFile() &&
@@ -151,21 +155,59 @@ async function collectMarkdown(
 /**
  * Read one markdown file into a fully-populated but not-yet-linked graph node.
  */
+async function readClaimsSources(
+  wikiRoot: string,
+  nodeId: string,
+): Promise<string[]> {
+  const sidecarPath = path.join(wikiRoot, ".claims", `${nodeId}.json`);
+  try {
+    const raw = await readFile(sidecarPath, "utf8");
+    const parsed = JSON.parse(raw) as {
+      claims?: Array<{ evidence?: Array<{ resource?: string }> }>;
+    };
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const claim of parsed.claims ?? []) {
+      for (const ev of claim.evidence ?? []) {
+        const res = typeof ev.resource === "string" ? ev.resource.trim() : "";
+        if (!res) continue;
+        const clean = res.replace(/#L\d+(?:-L?\d+)?$/i, "");
+        if (!seen.has(clean)) {
+          seen.add(clean);
+          out.push(clean);
+        }
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 async function readNode(file: string, wikiRoot: string): Promise<WikiNode> {
   const { meta: raw, body } = splitFrontmatter(await readFile(file, "utf8"));
   const meta = readMeta(raw);
+  const id = toId(wikiRoot, file);
   const isIndex = path.basename(file) === "index.md";
   // Index pages carry a generic "# Files" heading, so prefer the section name.
   const title =
     meta.title ??
     (isIndex ? sectionTitle(file, wikiRoot) : firstHeading(body)) ??
     path.basename(file, ".md");
+  const claimSources = await readClaimsSources(wikiRoot, id);
+  const sources = [...claimSources];
+  if (meta.source && !sources.includes(meta.source)) {
+    sources.unshift(meta.source);
+  }
   return {
-    id: toId(wikiRoot, file),
+    id,
     title,
     type: meta.type ?? (isIndex ? "Section" : "Reference"),
     description: meta.description ?? "",
     tags: meta.tags ?? [],
+    ...(sources.length ? { sources } : {}),
+    ...(meta.owner ? { owner: meta.owner } : {}),
+    ...(meta.reviewedAt ? { reviewedAt: meta.reviewedAt } : {}),
     body,
     size: body.length,
     links: [],

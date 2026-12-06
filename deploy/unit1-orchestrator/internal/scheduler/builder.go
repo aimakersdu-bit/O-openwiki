@@ -834,13 +834,14 @@ func (b *Builder) DeployVisualizer(wikiDir, staticDir string) error {
 func (b *Builder) resolveVisualizerFile(filename string) string {
 	assetsDir := filepath.Dir(b.VendorAssetsDir)
 	var candidates []string
-	if assetsDir != "" && assetsDir != "." {
-		candidates = append(candidates, filepath.Join(assetsDir, filename))
-	}
 	if b.OpenwikiDistDir != "" {
 		candidates = append(candidates, filepath.Join(b.OpenwikiDistDir, "visualize", filename))
 	}
+	if assetsDir != "" && assetsDir != "." {
+		candidates = append(candidates, filepath.Join(assetsDir, filename))
+	}
 	candidates = append(candidates,
+		filepath.Join("/opt/openwiki/dist/visualize", filename),
 		filepath.Join("/app/assets", filename),
 		filepath.Join("/opt/openwiki/assets", filename),
 		filepath.Join("/usr/local/lib/node_modules/openwiki/dist/visualize", filename),

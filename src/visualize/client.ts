@@ -2,10 +2,12 @@ import type { WikiGraph, WikiNode } from "./graph-types.js";
 import {
   colorsForTypes,
   escapeHtml,
+  extractHeadingsToc,
   hexA,
   matchesFilter,
   nodeRadius,
   normalize,
+  resolveUiEdition,
   shouldShowNodeLabel,
   signature,
   stripFrontmatter,
@@ -42,6 +44,10 @@ interface GraphNode {
    * Topic tags.
    */
   tags: string[];
+
+  sources?: string[];
+  owner?: string;
+  reviewedAt?: string;
 
   /**
    * One-line summary, or "" when the page declares none.
@@ -694,6 +700,27 @@ function renderReader(id: string): void {
   const back = n.backlinks.length
     ? `<div class="backlinks"><span class="eyebrow">Referenced by</span>${backEls}</div>`
     : "";
+  const provPills: string[] = [];
+  if (id.startsWith("knowledge/")) {
+    provPills.push(`<span class="prov-pill prov-static">🛡️ 人工静态 (AI 只读)</span>`);
+  }
+  if (n.owner) {
+    provPills.push(`<span class="prov-pill">👤 ${escapeHtml(n.owner)}</span>`);
+  }
+  if (n.reviewedAt) {
+    provPills.push(`<span class="prov-pill">✅ 复核: ${escapeHtml(n.reviewedAt)}</span>`);
+  }
+  if (n.sources?.length) {
+    for (const src of n.sources.slice(0, 6)) {
+      provPills.push(`<span class="prov-pill prov-src">📄 ${escapeHtml(src)}</span>`);
+    }
+    if (n.sources.length > 6) {
+      provPills.push(`<span class="prov-pill">+${n.sources.length - 6} 源码</span>`);
+    }
+  }
+  const provHtml = provPills.length
+    ? `<div class="provenance-bar">${provPills.join("")}</div>`
+    : "";
   // The page body is rendered as markdown, and marked passes raw HTML through, so
   // sanitize before innerHTML: DOMPurify strips scripts, event handlers, and unsafe
   // URL schemes. This is defense in depth on top of the server's CSP.
@@ -702,10 +729,12 @@ function renderReader(id: string): void {
     `<div class="eyebrow">${escapeHtml(n.type)}</div>` +
     `<h1 class="doc-title">${escapeHtml(n.title)}</h1>` +
     desc +
+    provHtml +
     tags +
     `<hr class="rule" />` +
     `<div class="md">${html}</div>` +
     back;
+  renderToc(n.body);
   rewriteLinks(n);
   renderMermaid();
   $("#detail").scrollTop = 0;
@@ -753,14 +782,73 @@ function rewriteLinks(node: WikiNode): void {
 /**
  * Upgrade fenced mermaid code blocks in the reader into rendered diagrams.
  */
+function renderToc(body: string): void {
+  const listEl = document.getElementById("toc-list");
+  if (!listEl) return;
+  const entries = extractHeadingsToc(body);
+  if (!entries.length) {
+    listEl.innerHTML = `<li class="toc-empty">暂无子标题</li>`;
+    return;
+  }
+  const headings = $("#detail").querySelectorAll<HTMLElement>(".md h2, .md h3");
+  headings.forEach((el) => {
+    const txt = (el.textContent || "").trim();
+    if (txt && !el.id) el.id = txt;
+  });
+  listEl.innerHTML = entries
+    .map(
+      (e) =>
+        `<li class="toc-item toc-l${e.level}"><a href="#${encodeURIComponent(e.anchor)}" data-anchor="${escapeHtml(e.anchor)}">${escapeHtml(e.text)}</a></li>`,
+    )
+    .join("");
+  listEl.querySelectorAll<HTMLAnchorElement>("a").forEach((a) => {
+    a.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      const targetId = a.dataset.anchor || "";
+      const targetEl = Array.from(headings).find(
+        (h) => (h.textContent || "").trim() === targetId,
+      );
+      targetEl?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  });
+}
+
 function renderMermaid(): void {
   const blocks = $("#detail").querySelectorAll("code.language-mermaid");
   let i = 0;
   blocks.forEach((code) => {
+    const rawSource = code.textContent || "";
+    const card = document.createElement("div");
+    card.className = "mermaid-card";
+    const bar = document.createElement("div");
+    bar.className = "mermaid-toolbar";
+    const zoomBtn = document.createElement("button");
+    zoomBtn.type = "button";
+    zoomBtn.className = "mermaid-tool-btn";
+    zoomBtn.textContent = "🔍 放大";
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "mermaid-tool-btn";
+    copyBtn.textContent = "📋 复制";
+    copyBtn.addEventListener("click", () => {
+      void navigator.clipboard?.writeText(rawSource);
+      toast("已复制 Mermaid 源码");
+    });
+    bar.append(zoomBtn, copyBtn);
+
     const pre = document.createElement("pre");
     pre.className = "mermaid";
-    pre.textContent = code.textContent;
-    code.closest("pre")?.replaceWith(pre);
+    pre.textContent = rawSource;
+    zoomBtn.addEventListener("click", () => {
+      const modal = document.getElementById("mermaid-modal");
+      const body = document.getElementById("mermaid-modal-body");
+      if (!modal || !body) return;
+      body.innerHTML = pre.innerHTML || `<pre>${escapeHtml(rawSource)}</pre>`;
+      modal.classList.remove("hidden");
+    });
+
+    card.append(bar, pre);
+    code.closest("pre")?.replaceWith(card);
     i++;
   });
   if (i > 0) {
@@ -928,8 +1016,33 @@ function initGraphPanelControls(): void {
   const WIDTH_KEY = "openwiki-graph-width";
   const COLLAPSED_KEY = "openwiki-graph-collapsed";
 
+  const editionBtn = document.getElementById("ui-edition-toggle");
+  const tocRail = document.getElementById("toc-rail");
+  const modalClose = document.getElementById("mermaid-modal-close");
+  const modal = document.getElementById("mermaid-modal");
+  modalClose?.addEventListener("click", () => modal?.classList.add("hidden"));
+  modal?.addEventListener("click", (ev) => {
+    if (ev.target === modal) modal.classList.add("hidden");
+  });
+
+  let uiEdition = resolveUiEdition(
+    location.search,
+    localStorage.getItem("openwiki_ui_mode"),
+  );
   let lastWidth = localStorage.getItem(WIDTH_KEY) || "50%";
-  let collapsed = localStorage.getItem(COLLAPSED_KEY) === "1";
+  const storedCollapsed = localStorage.getItem(COLLAPSED_KEY);
+  let collapsed = storedCollapsed !== null ? storedCollapsed === "1" : uiEdition === "v2";
+
+  function applyEditionUi(): void {
+    const isV2 = uiEdition === "v2";
+    tocRail?.classList.toggle("hidden", !isV2);
+    if (editionBtn) {
+      editionBtn.textContent = isV2 ? "↩️ 经典图谱" : "✨ 新版阅读";
+      editionBtn.title = isV2
+        ? "切回经典图谱优先模式"
+        : "切换至新版文档双栏+TOC模式";
+    }
+  }
 
   function setCollapsed(next: boolean): void {
     collapsed = next;
@@ -940,7 +1053,15 @@ function initGraphPanelControls(): void {
     toggleBtn.classList.toggle("active", collapsed);
     toggleBtn.title = collapsed ? "Show graph" : "Hide graph";
   }
+  applyEditionUi();
   setCollapsed(collapsed);
+
+  editionBtn?.addEventListener("click", () => {
+    uiEdition = uiEdition === "v2" ? "classic" : "v2";
+    localStorage.setItem("openwiki_ui_mode", uiEdition);
+    applyEditionUi();
+    setCollapsed(uiEdition === "v2");
+  });
 
   toggleBtn.addEventListener("click", () => setCollapsed(!collapsed));
   splitterEl.addEventListener("dblclick", () => setCollapsed(!collapsed));

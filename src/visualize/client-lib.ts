@@ -189,3 +189,43 @@ export function normalize(baseDir: string, rel: string): string {
   }
   return out.join("/");
 }
+
+export interface TocEntry {
+  level: 2 | 3;
+  text: string;
+  anchor: string;
+}
+
+/**
+ * Extract H2/H3 headings in document order for the in-page Table of Contents.
+ */
+export function extractHeadingsToc(markdown: string): TocEntry[] {
+  const body = stripFrontmatter(markdown);
+  const toc: TocEntry[] = [];
+  for (const line of body.split(/\r?\n/)) {
+    const match = line.match(/^(#{2,3})\s+(.+?)\s*#*$/);
+    if (!match) continue;
+    const level = match[1].length as 2 | 3;
+    const text = match[2].trim();
+    if (!text) continue;
+    toc.push({ level, text, anchor: text });
+  }
+  return toc;
+}
+
+/**
+ * Resolve the UI edition ("classic" vs "v2") from URL query string and stored preference.
+ */
+export function resolveUiEdition(
+  search: string,
+  stored: string | null,
+): "classic" | "v2" {
+  const param = new URLSearchParams(search).get("ui");
+  if (param === "classic" || param === "v2") {
+    return param;
+  }
+  if (stored === "classic" || stored === "v2") {
+    return stored;
+  }
+  return "v2";
+}

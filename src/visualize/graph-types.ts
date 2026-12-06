@@ -29,6 +29,21 @@ export interface WikiMeta {
    * @default undefined - the node's tags become an empty array.
    */
   tags?: string[];
+
+  /**
+   * Optional primary source path declared in frontmatter.
+   */
+  source?: string;
+
+  /**
+   * Optional maintainer/owner (used by human-static knowledge pages).
+   */
+  owner?: string;
+
+  /**
+   * Optional last-reviewed timestamp (used by human-static knowledge pages).
+   */
+  reviewedAt?: string;
 }
 
 /**
@@ -59,6 +74,21 @@ export interface WikiNode {
    * Topic tags, or an empty array when the page declares none.
    */
   tags: string[];
+
+  /**
+   * Deduplicated source file paths extracted from `.claims/<id>.json` or frontmatter.
+   */
+  sources?: string[];
+
+  /**
+   * Maintainer/owner for human-static knowledge pages.
+   */
+  owner?: string;
+
+  /**
+   * Last-reviewed date/timestamp for human-static knowledge pages.
+   */
+  reviewedAt?: string;
 
   /**
    * Raw markdown body with frontmatter stripped.
