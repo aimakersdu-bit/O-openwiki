@@ -1,12 +1,15 @@
 import type { WikiGraph, WikiNode } from "./graph-types.js";
 import {
+  buildPageQuestionPrompt,
   colorsForTypes,
   escapeHtml,
   extractHeadingsToc,
+  findCustomPageIdByDocPath,
   hexA,
   matchesFilter,
   nodeRadius,
   normalize,
+  parseWikiTargetFromPath,
   resolveUiEdition,
   shouldShowNodeLabel,
   signature,
@@ -735,6 +738,9 @@ function renderReader(id: string): void {
     `<div class="md">${html}</div>` +
     back;
   renderToc(n.body);
+  syncGovernanceActionButtons(id);
+  const ctxBadge = document.getElementById("ask-context-badge");
+  if (ctxBadge) ctxBadge.textContent = id.split("/").pop() || id;
   rewriteLinks(n);
   renderMermaid();
   $("#detail").scrollTop = 0;
@@ -858,6 +864,238 @@ function renderMermaid(): void {
       // Diagram render failures are non-fatal; leave the source block in place.
     }
   }
+}
+
+// --- Plan 5: In-Page Ask AI (/api/chat) & Role-Gated Actions ----------------
+
+let portalUser: { user_id: string; role: string } = { user_id: "anonymous", role: "viewer" };
+let cachedCustomPages: Array<{ id: number; doc_path: string; kind?: string }> = [];
+const wikiTarget = parseWikiTargetFromPath(location.pathname);
+
+async function initPortalIdentityAndGovernance(): Promise<void> {
+  if (isStaticExport && location.protocol === "file:") return;
+  try {
+    const meRes = await fetch("/portal/me", { credentials: "same-origin" });
+    if (meRes.ok) {
+      const me = (await meRes.json()) as { user_id?: string; role?: string };
+      if (me.user_id) portalUser.user_id = me.user_id;
+      if (me.role) portalUser.role = me.role;
+    }
+  } catch {
+    // Offline or unauthenticated static view; keep anonymous/viewer defaults.
+  }
+
+  const isAdmin =
+    portalUser.role === "super_admin" ||
+    portalUser.role === "admin" ||
+    portalUser.role === "group_leader";
+  if (!isAdmin || !wikiTarget) return;
+
+  try {
+    if (wikiTarget.kind === "repo") {
+      const res = await fetch(
+        `/api/repos/custom-pages?repo_id=${encodeURIComponent(wikiTarget.id)}`,
+      );
+      if (res.ok) {
+        const body = (await res.json()) as { pages?: typeof cachedCustomPages };
+        cachedCustomPages = body.pages || [];
+      }
+    } else {
+      const res = await fetch(
+        `/api/projects/${encodeURIComponent(wikiTarget.id)}/custom-docs`,
+      );
+      if (res.ok) {
+        const body = (await res.json()) as {
+          docs?: Array<{ id: number; doc_path: string }>;
+        };
+        cachedCustomPages = (body.docs || []).map((d) => ({
+          ...d,
+          kind: "human_static",
+        }));
+      }
+    }
+    if (readerId) syncGovernanceActionButtons(readerId);
+  } catch {
+    // Non-fatal if orchestrator API is unreachable.
+  }
+}
+
+function syncGovernanceActionButtons(nodeId: string): void {
+  const regenBtn = document.getElementById("regen-scoped-btn");
+  const reviewBtn = document.getElementById("mark-reviewed-btn");
+  if (!regenBtn || !reviewBtn) return;
+
+  const isAdmin =
+    portalUser.role === "super_admin" ||
+    portalUser.role === "admin" ||
+    portalUser.role === "group_leader";
+  if (!isAdmin || !wikiTarget) {
+    regenBtn.classList.add("hidden");
+    reviewBtn.classList.add("hidden");
+    return;
+  }
+  const match = findCustomPageIdByDocPath(nodeId, cachedCustomPages);
+  if (!match) {
+    regenBtn.classList.add("hidden");
+    reviewBtn.classList.add("hidden");
+    return;
+  }
+  const isHuman = match.kind === "human_static" || nodeId.startsWith("knowledge/");
+  reviewBtn.classList.toggle("hidden", !isHuman);
+  regenBtn.classList.toggle("hidden", isHuman || wikiTarget.kind !== "repo");
+  reviewBtn.dataset.pageId = String(match.id);
+  regenBtn.dataset.pageId = String(match.id);
+}
+
+function initAskAiAndSelection(): void {
+  const drawer = document.getElementById("ask-drawer");
+  const toggleBtn = document.getElementById("ask-toggle-btn");
+  const closeBtn = document.getElementById("ask-close-btn");
+  const form = document.getElementById("ask-form") as HTMLFormElement | null;
+  const input = document.getElementById("ask-input") as HTMLInputElement | null;
+  const messages = document.getElementById("ask-messages");
+  const selBar = document.getElementById("selection-ask-bar");
+  const selPreview = document.getElementById("selection-ask-preview");
+  const selBtn = document.getElementById("selection-ask-btn");
+  const regenBtn = document.getElementById("regen-scoped-btn");
+  const reviewBtn = document.getElementById("mark-reviewed-btn");
+
+  let pendingSelection = "";
+  const sessionId = `wiki-ask-${Date.now()}`;
+
+  toggleBtn?.addEventListener("click", () => drawer?.classList.toggle("hidden"));
+  closeBtn?.addEventListener("click", () => drawer?.classList.add("hidden"));
+
+  $("#detail").addEventListener("mouseup", () => {
+    const sel = window.getSelection()?.toString().trim() || "";
+    if (sel.length >= 6 && selBar && selPreview) {
+      pendingSelection = sel;
+      selPreview.textContent = `选中: "${sel.slice(0, 28)}..."`;
+      selBar.classList.remove("hidden");
+    } else {
+      selBar?.classList.add("hidden");
+    }
+  });
+
+  async function submitQuestion(rawQ: string, snippet: string): Promise<void> {
+    if (!messages) return;
+    drawer?.classList.remove("hidden");
+    const pagePath = readerId ? `${readerId}.md` : "quickstart.md";
+    const fullQuestion = buildPageQuestionPrompt(pagePath, snippet, rawQ);
+
+    const userBubble = document.createElement("div");
+    userBubble.className = "ask-msg ask-msg-user";
+    userBubble.textContent = snippet ? `[引用片段] ${rawQ}` : rawQ;
+    messages.appendChild(userBubble);
+
+    const botBubble = document.createElement("div");
+    botBubble.className = "ask-msg ask-msg-bot";
+    botBubble.textContent = "正在思考...";
+    messages.appendChild(botBubble);
+    messages.scrollTop = messages.scrollHeight;
+
+    if (!wikiTarget) {
+      botBubble.textContent = "未能识别当前仓库或项目路径（离线本地文件模式）。";
+      return;
+    }
+
+    try {
+      const payload =
+        wikiTarget.kind === "project"
+          ? { project_id: wikiTarget.id, user_id: portalUser.user_id, session_id: sessionId, question: fullQuestion }
+          : { repo_id: wikiTarget.id, user_id: portalUser.user_id, session_id: sessionId, question: fullQuestion };
+
+      const resp = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!resp.ok || !resp.body) {
+        botBubble.textContent = `问答请求失败 (${resp.status})：离线静态包或网关未连接。`;
+        return;
+      }
+
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      let buf = "";
+      let answerText = "";
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split("\n");
+        buf = lines.pop() ?? "";
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith("data: ")) continue;
+          const raw = trimmed.slice(6);
+          if (raw === "[DONE]") continue;
+          try {
+            const obj = JSON.parse(raw) as { token?: string; chunk?: string; text?: string; error?: string };
+            const piece = obj.token ?? obj.chunk ?? obj.text ?? "";
+            if (piece) {
+              answerText += piece;
+              botBubble.textContent = answerText;
+              messages.scrollTop = messages.scrollHeight;
+            } else if (obj.error) {
+              botBubble.textContent = `错误: ${obj.error}`;
+            }
+          } catch {
+            answerText += raw;
+            botBubble.textContent = answerText;
+          }
+        }
+      }
+      if (!answerText) botBubble.textContent = "已完成，但未返回文本内容。";
+    } catch {
+      botBubble.textContent = "无法连接 /api/chat 网关（当前可能为离线静态导出）。";
+    }
+  }
+
+  selBtn?.addEventListener("click", () => {
+    selBar?.classList.add("hidden");
+    const snippet = pendingSelection;
+    pendingSelection = "";
+    void submitQuestion("请结合当前页面解释这段代码或流程的含义与关键约束。", snippet);
+  });
+
+  form?.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const q = input?.value.trim() || "";
+    if (!q || !input) return;
+    input.value = "";
+    void submitQuestion(q, "");
+  });
+
+  regenBtn?.addEventListener("click", async () => {
+    const pid = regenBtn.dataset.pageId;
+    if (!pid || !wikiTarget || wikiTarget.kind !== "repo") return;
+    toast("正在触发 Scoped Update 定向重生成...");
+    try {
+      const res = await fetch(
+        `/api/repos/custom-pages/generate?repo_id=${encodeURIComponent(wikiTarget.id)}&id=${encodeURIComponent(pid)}`,
+        { method: "POST" },
+      );
+      toast(res.ok ? "已入队定向重生成" : `重生成失败 (${res.status})`);
+    } catch {
+      toast("请求失败");
+    }
+  });
+
+  reviewBtn?.addEventListener("click", async () => {
+    const pid = reviewBtn.dataset.pageId;
+    if (!pid || !wikiTarget) return;
+    const url =
+      wikiTarget.kind === "repo"
+        ? `/api/repos/custom-pages/review?repo_id=${encodeURIComponent(wikiTarget.id)}&id=${encodeURIComponent(pid)}`
+        : `/api/projects/${encodeURIComponent(wikiTarget.id)}/custom-docs/${encodeURIComponent(pid)}/review`;
+    try {
+      const res = await fetch(url, { method: "POST" });
+      toast(res.ok ? "✅ 已标记为已复核" : `标记失败 (${res.status})`);
+    } catch {
+      toast("请求失败");
+    }
+  });
 }
 
 // --- Theme ------------------------------------------------------------------
@@ -1104,6 +1342,8 @@ function initGraphPanelControls(): void {
 // Wire the theme toggle and load the graph. Only the live server supplies SSE reloads.
 $("#theme").addEventListener("click", toggleTheme);
 initGraphPanelControls();
+initAskAiAndSelection();
+void initPortalIdentityAndGovernance();
 mermaid.initialize({ startOnLoad: false, theme: "dark" });
 marked.setOptions({ breaks: false, gfm: true });
 void load(true).then(() => {

@@ -67,6 +67,9 @@ ${cspMeta}
     <div class="title">OpenWiki<small id="wiki-name">wiki visualizer</small></div>
   </div>
   <div class="spacer"></div>
+  <button class="edition-btn hidden" id="regen-scoped-btn" type="button" title="调用 Scoped Update 定向重生成此自定义页">⚡ 重生成此页</button>
+  <button class="edition-btn hidden" id="mark-reviewed-btn" type="button" title="标记此人工静态页已复核">✅ 标记已复核</button>
+  <button class="edition-btn" id="ask-toggle-btn" type="button" title="针对当前页向 AI 提问">💬 问 AI</button>
   <button class="edition-btn" id="ui-edition-toggle" type="button" title="在经典图谱与新版文档双栏阅读之间切换">↩️ 经典图谱</button>
   <div class="${liveClass}" id="live"><span class="live-dot"></span><span id="live-text">${liveStatus}</span></div>
   <div class="icon-btn" id="toggle-graph" title="Hide graph">⛶</div>
@@ -95,6 +98,24 @@ ${cspMeta}
     <div class="toc-title">本页大纲</div>
     <ul class="toc-list" id="toc-list"></ul>
   </aside>
+  <aside class="ask-drawer hidden" id="ask-drawer">
+    <div class="ask-head">
+      <span>🤖 Ask This Page</span>
+      <span class="ask-ctx" id="ask-context-badge">wiki</span>
+      <button class="edition-btn" id="ask-close-btn" type="button">&times;</button>
+    </div>
+    <div class="ask-messages" id="ask-messages">
+      <div class="ask-msg ask-msg-bot">已注入当前页面上下文，支持直接提问或在正文中划词追问。</div>
+    </div>
+    <form class="ask-form" id="ask-form">
+      <input class="ask-input" id="ask-input" type="text" placeholder="针对当前页提问..." autocomplete="off" />
+      <button class="edition-btn" type="submit">发送</button>
+    </form>
+  </aside>
+</div>
+<div class="selection-ask-bar hidden" id="selection-ask-bar">
+  <span id="selection-ask-preview">已选中片段</span>
+  <button class="edition-btn" id="selection-ask-btn" type="button">💬 让 AI 解释这段</button>
 </div>
 <div class="mermaid-modal hidden" id="mermaid-modal">
   <div class="mermaid-modal-card">

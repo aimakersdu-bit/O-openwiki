@@ -229,3 +229,69 @@ export function resolveUiEdition(
   }
   return "v2";
 }
+
+export interface WikiTargetRef {
+  kind: "repo" | "project";
+  id: string;
+}
+
+/**
+ * Parse `/wiki/<repoID>/...` or `/wiki/projects/<projID>/...` into target kind & id.
+ */
+export function parseWikiTargetFromPath(pathname: string): WikiTargetRef | null {
+  const clean = pathname.replace(/^\/+/, "");
+  if (!clean.startsWith("wiki/")) return null;
+  let rest = clean.slice("wiki/".length);
+  if (rest.endsWith("/index.html")) {
+    rest = rest.slice(0, -"/index.html".length);
+  } else if (rest.endsWith(".html")) {
+    rest = rest.slice(0, rest.lastIndexOf("/"));
+  }
+  rest = rest.replace(/\/+$/, "");
+  if (!rest) return null;
+  if (rest.startsWith("projects/")) {
+    const id = rest.slice("projects/".length);
+    return id ? { kind: "project", id } : null;
+  }
+  return { kind: "repo", id: rest };
+}
+
+/**
+ * Build a context-rich question for `POST /api/chat` with current page & optional selection.
+ */
+export function buildPageQuestionPrompt(
+  pagePath: string,
+  selection: string,
+  question: string,
+): string {
+  const sel = selection.trim();
+  const q = question.trim();
+  if (sel) {
+    return `[当前阅读页面: ${pagePath} | 选中片段: "${sel.slice(0, 400)}"]\n${q}`;
+  }
+  return `[当前阅读页面: ${pagePath}]\n${q}`;
+}
+
+export interface CustomPageRef {
+  id: number;
+  doc_path: string;
+  kind?: string;
+}
+
+/**
+ * Match a visualizer node id (e.g. `workflows/clearing` or `knowledge/ops/billing-sop`)
+ * to a DB `repo_custom_pages` / `project_custom_docs` record.
+ */
+export function findCustomPageIdByDocPath<T extends CustomPageRef>(
+  nodeId: string,
+  pages: readonly T[],
+): T | undefined {
+  const cleanId = nodeId.replace(/^\/+/, "").replace(/\.md$/i, "");
+  const withoutKnowledge = cleanId.startsWith("knowledge/")
+    ? cleanId.slice("knowledge/".length)
+    : cleanId;
+  return pages.find((p) => {
+    const dp = p.doc_path.replace(/^\/+/, "").replace(/\.md$/i, "");
+    return dp === cleanId || dp === withoutKnowledge;
+  });
+}
