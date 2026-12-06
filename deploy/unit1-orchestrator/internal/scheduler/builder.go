@@ -885,7 +885,7 @@ func (b *Builder) exportGraph(wikiDir, staticDir string, log *strings.Builder) e
 		return fmt.Errorf("node buildGraph: %w", err)
 	}
 
-	// Write to staticDir/api/graph (no extension, matching client fetch path)
+	// Write to staticDir/api/graph (legacy) AND staticDir/graph.json (v0.9.0 data-static-export)
 	apiDir := filepath.Join(staticDir, "api")
 	if err := os.MkdirAll(apiDir, 0755); err != nil {
 		return err
@@ -896,6 +896,12 @@ func (b *Builder) exportGraph(wikiDir, staticDir string, log *strings.Builder) e
 		return err
 	}
 	_ = os.Chmod(graphFile, 0644)
+
+	graphJSONFile := filepath.Join(staticDir, "graph.json")
+	if err := os.WriteFile(graphJSONFile, graphJSON, 0644); err != nil {
+		return err
+	}
+	_ = os.Chmod(graphJSONFile, 0644)
 	return nil
 }
 
@@ -924,10 +930,12 @@ func (b *Builder) copyVisualizerAssets(staticDir string, log *strings.Builder) e
 
 	clientSrc := b.resolveVisualizerFile("client.js")
 	clientLibSrc := b.resolveVisualizerFile("client-lib.js")
+	stylesSrc := b.resolveVisualizerFile("styles.css")
 
 	assets := map[string]string{
 		"client.js":     clientSrc,
 		"client-lib.js": clientLibSrc,
+		"styles.css":    stylesSrc,
 	}
 
 	for name, src := range assets {
@@ -947,16 +955,51 @@ func (b *Builder) copyVisualizerAssets(staticDir string, log *strings.Builder) e
 		_ = os.Chmod(clientDst, 0644)
 	}
 
-	// Always copy index.html template to static output directory
+	// Always copy index.html template to static output directory and rewrite CDN scripts to local ./vendor/
 	indexPath := filepath.Join(staticDir, "index.html")
 	templatePath := b.resolveVisualizerFile("index.html")
 	if err := copyFile(templatePath, indexPath); err != nil {
 		log.WriteString(fmt.Sprintf("  skip index.html: %v\n", err))
 	} else {
+		if idxData, rErr := os.ReadFile(indexPath); rErr == nil {
+			patchedIdx := patchIndexHTMLForLocalVendor(string(idxData))
+			_ = os.WriteFile(indexPath, []byte(patchedIdx), 0644)
+			_ = os.Chmod(indexPath, 0644)
+		}
 		log.WriteString("  copied index.html\n")
 	}
 
 	return nil
+}
+
+func patchIndexHTMLForLocalVendor(html string) string {
+	replacements := []struct {
+		cdnPrefix string
+		localPath string
+	}{
+		{"https://cdn.jsdelivr.net/npm/force-graph", "./vendor/force-graph.min.js"},
+		{"https://cdn.jsdelivr.net/npm/marked", "./vendor/marked.min.js"},
+		{"https://cdn.jsdelivr.net/npm/dompurify", "./vendor/dompurify.min.js"},
+		{"https://cdn.jsdelivr.net/npm/mermaid", "./vendor/mermaid.min.js"},
+	}
+	lines := strings.Split(html, "\n")
+	for i, line := range lines {
+		for _, r := range replacements {
+			if strings.Contains(line, r.cdnPrefix) {
+				lines[i] = fmt.Sprintf(`  src="%s"`, r.localPath)
+				break
+			}
+		}
+		if strings.Contains(lines[i], "integrity=") || strings.Contains(lines[i], `crossorigin="anonymous"`) {
+			// Drop SRI/CORS attributes if the preceding/current tag was rewritten to local ./vendor/
+			if i > 0 && strings.Contains(lines[i-1], "./vendor/") {
+				lines[i] = ""
+			} else if i > 1 && strings.Contains(lines[i-2], "./vendor/") {
+				lines[i] = ""
+			}
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // copyVendorAssets copies pre-downloaded vendor/ JS libraries for intranet use.
@@ -1073,6 +1116,11 @@ func (b *Builder) RepairStaticOutputDir() {
 	if info, err := os.Stat(clientLibSrc); err == nil && !info.IsDir() {
 		hasClientLibSrc = true
 	}
+	stylesSrc := b.resolveVisualizerFile("styles.css")
+	hasStylesSrc := false
+	if info, err := os.Stat(stylesSrc); err == nil && !info.IsDir() {
+		hasStylesSrc = true
+	}
 
 	_ = filepath.Walk(b.StaticOutputDir, func(p string, info os.FileInfo, err error) error {
 		if err != nil || info == nil {
@@ -1083,14 +1131,38 @@ func (b *Builder) RepairStaticOutputDir() {
 		}
 		if info.IsDir() {
 			_ = os.Chmod(p, 0755)
-			if hasClientLibSrc {
-				clientJS := filepath.Join(p, "client.js")
-				clientLibDst := filepath.Join(p, "client-lib.js")
-				if _, err := os.Stat(clientJS); err == nil {
+			clientJS := filepath.Join(p, "client.js")
+			if _, cErr := os.Stat(clientJS); cErr == nil {
+				if hasClientLibSrc {
+					clientLibDst := filepath.Join(p, "client-lib.js")
 					if _, err := os.Stat(clientLibDst); os.IsNotExist(err) {
 						if err := copyFile(clientLibSrc, clientLibDst); err == nil {
 							log.Printf("[builder] Backfilled missing client-lib.js into %s", p)
 						}
+					}
+				}
+				if hasStylesSrc {
+					stylesDst := filepath.Join(p, "styles.css")
+					if _, err := os.Stat(stylesDst); os.IsNotExist(err) {
+						if err := copyFile(stylesSrc, stylesDst); err == nil {
+							log.Printf("[builder] Backfilled missing styles.css into %s", p)
+						}
+					}
+				}
+				apiGraph := filepath.Join(p, "api", "graph")
+				graphJSON := filepath.Join(p, "graph.json")
+				if _, err := os.Stat(apiGraph); err == nil {
+					if _, gErr := os.Stat(graphJSON); os.IsNotExist(gErr) {
+						if err := copyFile(apiGraph, graphJSON); err == nil {
+							log.Printf("[builder] Backfilled missing graph.json into %s", p)
+						}
+					}
+				}
+				idxPath := filepath.Join(p, "index.html")
+				if idxBytes, rErr := os.ReadFile(idxPath); rErr == nil && strings.Contains(string(idxBytes), "https://cdn.jsdelivr.net/npm/") {
+					if _, vErr := os.Stat(filepath.Join(p, "vendor", "marked.min.js")); vErr == nil {
+						_ = os.WriteFile(idxPath, []byte(patchIndexHTMLForLocalVendor(string(idxBytes))), 0644)
+						log.Printf("[builder] Patched index.html to use local ./vendor/ in %s", p)
 					}
 				}
 			}
