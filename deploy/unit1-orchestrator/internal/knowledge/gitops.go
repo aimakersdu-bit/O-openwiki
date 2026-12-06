@@ -81,27 +81,33 @@ func (m *StaticGitOpsManager) StaticHubDir() string {
 	return m.staticHubDir
 }
 
-// ScopeRootRel returns the slash-separated relative root directory within static-hub
+// ScopeRootRel returns the slash-separated relative root directory within a knowledge hub
 // for the given scopeType and scopeID.
-func (m *StaticGitOpsManager) ScopeRootRel(scopeType, scopeID string) (string, error) {
+func ScopeRootRel(scopeType, scopeID string) (string, error) {
 	switch strings.TrimSpace(scopeType) {
 	case "global":
 		return "global", nil
 	case "repo":
 		encoded := EncodeRepoScopeKey(scopeID)
-		if encoded == "" {
+		if encoded == "" || encoded == "." || encoded == ".." {
 			return "", errors.New("repo scope_id must not be empty")
 		}
 		return path.Join("repos", encoded), nil
 	case "project":
 		trimmed := strings.TrimSpace(scopeID)
-		if trimmed == "" || strings.Contains(trimmed, "/") || strings.Contains(trimmed, "\\") || strings.Contains(trimmed, "..") {
+		if trimmed == "" || trimmed == "." || strings.Contains(trimmed, "/") || strings.Contains(trimmed, "\\") || strings.Contains(trimmed, "..") {
 			return "", fmt.Errorf("invalid project scope_id %q", scopeID)
 		}
 		return path.Join("projects", trimmed), nil
 	default:
 		return "", fmt.Errorf("unsupported scope_type %q", scopeType)
 	}
+}
+
+// ScopeRootRel returns the slash-separated relative root directory within static-hub
+// for the given scopeType and scopeID.
+func (m *StaticGitOpsManager) ScopeRootRel(scopeType, scopeID string) (string, error) {
+	return ScopeRootRel(scopeType, scopeID)
 }
 
 // PublishFiles validates, normalizes frontmatter, writes/deletes files in the static-hub,
