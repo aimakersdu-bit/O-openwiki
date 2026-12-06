@@ -730,6 +730,14 @@ window.API = {
   },
 
   async _parseError(res, fallbackMsg) {
+    if (res.status === 401) {
+      setTimeout(() => {
+        if (!window.location.pathname.endsWith('/login.html')) {
+          window.location.href = '/portal/login.html';
+        }
+      }, 1200);
+      return 'Portal 登录会话已过期 (401)，正在跳转登录页...';
+    }
     const text = await res.text().catch(() => '');
     if (text) {
       try {
