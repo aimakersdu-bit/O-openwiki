@@ -27,6 +27,34 @@ if (req.action === "search") {
   };
   const result = await readWikiSections(req.root, readReq);
   process.stdout.write(JSON.stringify(result));
+} else if (req.action === "search_multi") {
+  const targets = Array.isArray(req.targets) ? req.targets : [];
+  const perLimit = Math.max(2, Math.min(8, req.limit || 6));
+  const combined = [];
+  for (const t of targets) {
+    try {
+      const searchReq = {
+        query: req.query,
+        limit: perLimit,
+        ...(t.workspace ? { workspace: t.workspace } : {}),
+      };
+      const res = await searchWiki(t.root, searchReq);
+      for (const item of res?.results || []) {
+        combined.push({
+          target_type: t.type,
+          target_id: t.id,
+          target_name: t.name,
+          ref: item.ref,
+          content: item.content,
+          wiki: item.wiki,
+        });
+      }
+    } catch {
+      // Skip individual unbuilt/invalid roots without failing the whole batch
+    }
+  }
+  process.stdout.write(JSON.stringify({ results: combined.slice(0, req.limit || 12) }));
 } else {
   throw new Error(`Unsupported action: ${req.action}`);
 }
+

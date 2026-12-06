@@ -259,6 +259,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/repos/custom-pages/generate", s.handleRepoCustomPageGenerate)
 	s.mux.HandleFunc("/api/repos/custom-pages/review", s.handleRepoCustomPageReview)
 	s.mux.HandleFunc("/api/repos/export-wiki", s.handleRepoExportWiki)
+	s.mux.HandleFunc("/api/search", s.handleGlobalSearch)
 	s.mux.HandleFunc("/api/projects", s.handleProjects)
 	s.mux.HandleFunc("/api/projects/", s.handleProjectSubroutes)
 	s.mux.HandleFunc("/api/projects/build", s.handleProjectBuild)

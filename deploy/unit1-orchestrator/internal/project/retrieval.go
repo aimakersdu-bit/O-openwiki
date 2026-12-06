@@ -49,16 +49,25 @@ func resolveFederatedScriptPath() string {
 	return "scripts/federated-retrieval.mjs"
 }
 
+type MultiSearchTarget struct {
+	Type      string `json:"type"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Root      string `json:"root"`
+	Workspace string `json:"workspace,omitempty"`
+}
+
 type federatedRetrievalRequest struct {
-	Action            string   `json:"action"`
-	Root              string   `json:"root"`
-	Query             string   `json:"query,omitempty"`
-	Limit             int      `json:"limit,omitempty"`
-	Workspace         string   `json:"workspace,omitempty"`
-	Page              string   `json:"page,omitempty"`
-	Sections          []string `json:"sections,omitempty"`
-	Wiki              string   `json:"wiki,omitempty"`
-	IncludeProvenance bool     `json:"includeProvenance,omitempty"`
+	Action            string              `json:"action"`
+	Root              string              `json:"root,omitempty"`
+	Targets           []MultiSearchTarget `json:"targets,omitempty"`
+	Query             string              `json:"query,omitempty"`
+	Limit             int                 `json:"limit,omitempty"`
+	Workspace         string              `json:"workspace,omitempty"`
+	Page              string              `json:"page,omitempty"`
+	Sections          []string            `json:"sections,omitempty"`
+	Wiki              string              `json:"wiki,omitempty"`
+	IncludeProvenance bool                `json:"includeProvenance,omitempty"`
 }
 
 // SearchProject runs federated search across a project workspace (or single-repo fallback when workspaceID is empty).
@@ -76,6 +85,28 @@ func (r *FederatedRetriever) SearchProject(ctx context.Context, anchorRoot, work
 		Query:     query,
 		Limit:     limit,
 		Workspace: workspaceID,
+	})
+}
+
+// SearchMulti executes federated search across multiple targets in a single Node process.
+func (r *FederatedRetriever) SearchMulti(ctx context.Context, targets []MultiSearchTarget, query string, limit int) (json.RawMessage, error) {
+	if limit <= 0 {
+		limit = 12
+	}
+	resolved := make([]MultiSearchTarget, 0, len(targets))
+	for _, t := range targets {
+		realRoot, err := filepath.EvalSymlinks(t.Root)
+		if err != nil {
+			realRoot = t.Root
+		}
+		t.Root = realRoot
+		resolved = append(resolved, t)
+	}
+	return r.invoke(ctx, federatedRetrievalRequest{
+		Action:  "search_multi",
+		Targets: resolved,
+		Query:   query,
+		Limit:   limit,
 	})
 }
 
@@ -127,3 +158,4 @@ func (r *FederatedRetriever) invoke(ctx context.Context, payload federatedRetrie
 	}
 	return json.RawMessage(stdout.Bytes()), nil
 }
+
