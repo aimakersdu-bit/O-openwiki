@@ -3,68 +3,195 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>知识中心工作台 (新版) - 百信 RepoWiki</title>
-  <link rel="stylesheet" href="css/style.css?v=3">
-  <style>
-    .ws-search-panel { background: var(--bg-secondary, #1e293b); border: 1px solid var(--border-color, #334155); border-radius: 10px; padding: 1rem; margin-bottom: 1.25rem; }
-    .ws-search-row { display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; }
-    .ws-search-input { flex: 1; min-width: 240px; padding: 0.6rem 0.9rem; border-radius: 8px; border: 1px solid var(--border-color, #334155); background: var(--bg-primary, #0f172a); color: var(--text-primary, #f8fafc); font-size: 0.92rem; }
-    .ws-hit-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 0.75rem; margin-top: 0.85rem; }
-    .ws-hit-card { display: block; padding: 0.75rem 0.9rem; border-radius: 8px; border: 1px solid var(--border-color, #334155); background: var(--bg-primary, #0f172a); text-decoration: none; color: inherit; transition: border-color .15s; }
-    .ws-hit-card:hover { border-color: var(--primary-color, #3b82f6); }
-    .ws-hit-title { font-weight: 600; font-size: 0.9rem; color: var(--primary-color, #60a5fa); margin-bottom: 0.25rem; }
-    .ws-hit-meta { font-size: 0.75rem; color: var(--text-secondary, #94a3b8); font-family: monospace; margin-bottom: 0.3rem; }
-    .ws-hit-snippet { font-size: 0.8rem; color: var(--text-secondary, #cbd5e1); line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  </style>
+  <title>百信 RepoWiki · 新版知识工作台 (Plan 5)</title>
+  <link rel="stylesheet" href="css/workspace.css?v=20261206b">
+  <script src="vendor/marked.min.js"></script>
+  <script src="vendor/dompurify.min.js"></script>
+  <script src="vendor/mermaid.min.js"></script>
+  <script src="vendor/force-graph.min.js"></script>
 </head>
-<body>
-  <header class="navbar">
-    <div class="nav-left">
-      <a href="workspace.html" class="logo">
-        <span class="logo-icon">⚡</span>
-        <span class="logo-text">百信 RepoWiki <span class="badge">工作台 v2</span></span>
-      </a>
-      <ul class="nav-links">
-        <li><a href="workspace.html" class="active">✨ 知识中心</a></li>
-        <li><a href="index.html" id="switchToClassicBtn" title="切回经典仪表盘">↩️ 切回经典控制台</a></li>
-        <li class="admin-only"><a href="admin.html">⚙️ 运维与构建</a></li>
-      </ul>
+<body class="ws-body">
+  <!-- Top Workspace Navigation -->
+  <header class="ws-topbar">
+    <div class="ws-brand">
+      <span class="ws-logo-badge">W</span>
+      <span>百信 RepoWiki · 新版知识工作台</span>
+      <a href="index.html" id="switchToClassicBtn" class="ws-btn ws-btn-classic" title="切回原有经典 Portal 界面">↩️ 切回旧版经典交互</a>
     </div>
-    <div id="navbarUser"></div>
+
+    <nav class="ws-tabs" role="tablist">
+      <button class="ws-tab-btn active" data-ws-tab="reader">📖 1. 沉浸式阅读器 + Ask AI</button>
+      <button class="ws-tab-btn" data-ws-tab="hub">🔍 2. 知识中心 &amp; ⌘K 联邦检索</button>
+      <button class="ws-tab-btn" data-ws-tab="planner">🎯 3. 自定义 Wiki &amp; Scope 体检</button>
+    </nav>
+
+    <div id="navbarUser" style="font-size:12px; color:var(--ws-muted);"></div>
   </header>
 
-  <main class="container">
-    <div class="dashboard-header" style="flex-wrap: wrap; gap: 0.75rem;">
-      <div>
-        <h2>统一代码知识中心 (Plan 5 新版工作台)</h2>
-        <p class="subtitle">跨仓中文 CJK 全文直搜（<code>⌘K</code>）· 沉浸式双栏阅读器 · 一键导出与作用域体检</p>
+  <!-- =================================================================== -->
+  <!-- SURFACE 1: IMMERSIVE DUAL-PANE READER + GRAPH + ASK AI + EXPORT     -->
+  <!-- =================================================================== -->
+  <section id="ws-panel-reader" class="ws-panel">
+    <div class="ws-subbar">
+      <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+        <select id="wsTargetSelect" class="ws-select" title="选择仓库或微服务项目"></select>
+        <span id="wsPageBreadcrumb" style="font-size:12px; color:var(--ws-muted); font-family:monospace;">-</span>
       </div>
-      <div style="display:flex; gap:0.5rem;">
-        <button id="wsRefreshBtn" class="btn btn-secondary btn-sm">🔄 刷新</button>
+      <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+        <button id="wsModeDocBtn" class="ws-btn ws-btn-primary ws-btn-sm">📖 文档模式</button>
+        <button id="wsModeGraphBtn" class="ws-btn ws-btn-sm">🕸️ 图谱模式</button>
+        <button id="wsRegenScopedBtn" class="ws-btn ws-btn-sm ws-hidden">⚡ 重生成此页</button>
+        <button id="wsReviewDocBtn" class="ws-btn ws-btn-sm ws-hidden" style="color:var(--ws-success);">✅ 标记已复核</button>
+        <button id="wsExportMdBtn" class="ws-btn ws-btn-sm">📥 导出 .md</button>
+        <button id="wsExportZipBtn" class="ws-btn ws-btn-sm">📦 导出 .zip</button>
+        <button id="wsToggleRightBtn" class="ws-btn ws-btn-sm">💬 Ask AI</button>
       </div>
     </div>
 
-    <!-- Global Cmd+K CJK Content Search -->
-    <section class="ws-search-panel">
-      <div class="ws-search-row">
-        <input id="wsGlobalSearchInput" class="ws-search-input" type="text" placeholder="⌘K 搜索全平台仓库与微服务文档章节（支持中文词组如“清算对账”与英文符号）..." autocomplete="off" />
-        <span id="wsSearchStatus" style="font-size:0.8rem; color:var(--text-secondary);">输入关键词实时联邦检索</span>
-      </div>
-      <div id="wsSearchResults" class="ws-hit-grid"></div>
-    </section>
+    <div class="ws-reader-grid">
+      <!-- Left: Page Tree -->
+      <aside class="ws-tree-rail">
+        <input id="wsTreeFilter" class="ws-input" type="text" placeholder="过滤 Wiki 页面..." autocomplete="off" />
+        <div id="wsTreeList"></div>
+      </aside>
 
-    <!-- View Tabs: Repos & Projects -->
-    <div style="display:flex; gap:0.5rem; margin-bottom:1rem;">
-      <button id="wsTabProjects" class="btn btn-sm btn-primary" style="border-radius:20px;">🏢 微服务项目全景</button>
-      <button id="wsTabRepos" class="btn btn-sm btn-secondary" style="border-radius:20px;">📦 独立代码仓库</button>
+      <!-- Center: Doc Body or Force Graph -->
+      <main id="wsCenterPane" class="ws-center-pane">
+        <div id="wsDocWrap" class="ws-doc-wrap">
+          <div id="wsDocType" style="font-size:11px; text-transform:uppercase; letter-spacing:0.08em; color:var(--ws-primary); font-weight:700;"></div>
+          <h1 id="wsDocTitle" class="ws-doc-title">请选择左侧文档或切换上方仓库</h1>
+          <div id="wsProvBar" class="ws-prov-bar"></div>
+          <div id="wsDocBody" class="ws-md"></div>
+        </div>
+        <div id="wsGraphWrap" class="ws-graph-canvas ws-hidden"></div>
+      </main>
+
+      <!-- Right: TOC + Ask This Page (POST /api/chat) -->
+      <aside id="wsRightRail" class="ws-right-rail">
+        <div class="ws-toc-box">
+          <div class="ws-toc-title">本页大纲 (TOC)</div>
+          <ul id="wsTocList" class="ws-toc-list"></ul>
+        </div>
+        <div class="ws-ask-box">
+          <div class="ws-ask-head">
+            <span>🤖 Ask This Page</span>
+            <span id="wsAskCtxTag" style="font-size:11px; color:var(--ws-muted); font-family:monospace;">-</span>
+          </div>
+          <div id="wsAskMsgs" class="ws-ask-msgs">
+            <div class="ws-msg ws-msg-bot">已注入当前阅读页面上下文；支持直接提问或在正文中划词追问（走实时 <code>/api/chat</code>）。</div>
+          </div>
+          <form id="wsAskForm" class="ws-ask-form">
+            <input id="wsAskInput" class="ws-input" type="text" placeholder="针对当前页提问..." autocomplete="off" />
+            <button type="submit" class="ws-btn ws-btn-primary ws-btn-sm">发送</button>
+          </form>
+        </div>
+      </aside>
     </div>
+  </section>
 
-    <div id="wsCardsGrid" class="repo-grid"></div>
-  </main>
+  <!-- =================================================================== -->
+  <!-- SURFACE 2: KNOWLEDGE HUB & CMD+K CJK SEARCH                         -->
+  <!-- =================================================================== -->
+  <section id="ws-panel-hub" class="ws-scroll-panel ws-hidden">
+    <div class="ws-container">
+      <div class="ws-card-box">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+          <div>
+            <h2 style="margin:0; font-size:17px;">🔍 全平台联邦检索（<code>⌘K</code> · 中文 CJK Bigram + RBAC）</h2>
+            <div style="font-size:12px; color:var(--ws-muted); margin-top:2px;">点击命中章节将直接在工作台「📖 沉浸式阅读器」中定位打开</div>
+          </div>
+          <span id="wsSearchStatus" style="font-size:12px; color:var(--ws-muted);">输入关键词开始检索</span>
+        </div>
+        <input id="wsGlobalSearchInput" class="ws-input" type="text" placeholder="⌘K 输入业务关键词（如“清算对账”、“飞书”、“鉴权”）或英文符号..." autocomplete="off" />
+        <div id="wsSearchResults" class="ws-grid-cards" style="margin-top:12px;"></div>
+      </div>
+
+      <div class="ws-card-box">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; flex-wrap:wrap; gap:8px;">
+          <div style="display:flex; gap:6px;">
+            <button id="wsHubProjectsBtn" class="ws-btn ws-btn-primary ws-btn-sm">🏢 微服务项目全景</button>
+            <button id="wsHubReposBtn" class="ws-btn ws-btn-sm">📦 独立代码仓库</button>
+          </div>
+          <button id="wsRefreshBtn" class="ws-btn ws-btn-sm">🔄 刷新列表</button>
+        </div>
+        <div id="wsCardsGrid" class="ws-grid-cards"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- =================================================================== -->
+  <!-- SURFACE 3: CUSTOM WIKI + SCOPE INSPECTOR & RECOMMENDER              -->
+  <!-- =================================================================== -->
+  <section id="ws-panel-planner" class="ws-scroll-panel ws-hidden">
+    <div class="ws-container">
+      <div class="ws-card-box" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+        <div>
+          <h2 style="margin:0; font-size:17px;">🎯 生成前 Scope 体检与专题页规划（对标 Lingma <code>wiki_plan.yaml</code>）</h2>
+          <div style="font-size:12px; color:var(--ws-muted); margin-top:2px;">检查 <code>.openwikiignore</code> 纳管文件规模（10,000 上限提醒），并一键导入推荐专题页至 <code>repo_custom_pages</code></div>
+        </div>
+        <select id="wsPlannerRepoSelect" class="ws-select"></select>
+      </div>
+
+      <div class="ws-two-col">
+        <!-- Scope Inspector -->
+        <div class="ws-card-box">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+            <strong>📏 索引范围体检 (.openwikiignore)</strong>
+            <span id="wsScopeBadge" class="ws-pill">-</span>
+          </div>
+          <div style="display:flex; justify-content:space-between; font-size:12px; color:var(--ws-muted);">
+            <span>纳管源码文件数（建议 &le; 10,000）</span>
+            <span id="wsScopeCount" style="font-family:monospace;">-</span>
+          </div>
+          <div class="ws-progress-track"><div id="wsScopeBar" class="ws-progress-fill" style="width:0%"></div></div>
+          <div id="wsScopeTopDirs" style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px;"></div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px;">
+            <button type="button" class="ws-btn ws-btn-sm ws-ignore-preset" data-pat="node_modules/">+ node_modules/</button>
+            <button type="button" class="ws-btn ws-btn-sm ws-ignore-preset" data-pat="vendor/">+ vendor/</button>
+            <button type="button" class="ws-btn ws-btn-sm ws-ignore-preset" data-pat="dist/">+ dist/</button>
+            <button type="button" class="ws-btn ws-btn-sm ws-ignore-preset" data-pat="test/">+ test/</button>
+          </div>
+          <textarea id="wsIgnoreTextarea" rows="6" class="ws-input" style="font-family:monospace;" placeholder="node_modules/&#10;vendor/&#10;dist/"></textarea>
+          <div style="display:flex; justify-content:flex-end; margin-top:10px;">
+            <button id="wsSaveScopeBtn" class="ws-btn ws-btn-primary ws-btn-sm">💾 保存 .openwikiignore 并重算</button>
+          </div>
+        </div>
+
+        <!-- Recommender + Existing Custom Pages -->
+        <div class="ws-card-box">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+            <strong>✨ 智能推荐专题页 &amp; 已配置列表</strong>
+            <button id="wsRunRecommendBtn" class="ws-btn ws-btn-primary ws-btn-sm">🔍 扫描目录推荐</button>
+          </div>
+          <div id="wsRecommendList" style="display:flex; flex-direction:column; gap:8px; margin-bottom:14px;"></div>
+          <div style="font-size:12px; color:var(--ws-muted); margin-bottom:6px; border-top:1px solid var(--ws-border); padding-top:10px;">当前仓库自定义页面（<code>repo_custom_pages</code>）：</div>
+          <div id="wsExistingCustomList" style="display:flex; flex-direction:column; gap:6px;"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Floating Selection-to-Ask Bar -->
+  <div id="wsSelectionBar" class="ws-sel-bar ws-hidden">
+    <span id="wsSelPreview" style="color:var(--ws-muted); max-width:200px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">已选中</span>
+    <button id="wsSelAskBtn" class="ws-btn ws-btn-primary ws-btn-sm" style="border-radius:999px;">💬 让 AI 解释这段</button>
+  </div>
+
+  <!-- Mermaid Zoom Modal -->
+  <div id="wsModal" class="ws-modal ws-hidden">
+    <div class="ws-modal-card">
+      <div class="ws-modal-head">
+        <span id="wsModalTitle">预览</span>
+        <button id="wsModalClose" class="ws-btn ws-btn-sm">&times;</button>
+      </div>
+      <div id="wsModalBody" class="ws-modal-body"></div>
+    </div>
+  </div>
+
+  <div id="wsToast" class="ws-toast ws-hidden"></div>
 
   <script src="js/auth.js?v=20261111a"></script>
-  <script src="js/api.js?v=20261206a"></script>
-  <script src="js/workspace.js?v=20261206a"></script>
+  <script src="js/api.js?v=20261206b"></script>
+  <script src="js/workspace.js?v=20261206b"></script>
 </body>
 </html>
-
