@@ -69,6 +69,8 @@ ${cspMeta}
   <div class="spacer"></div>
   <button class="edition-btn hidden" id="regen-scoped-btn" type="button" title="调用 Scoped Update 定向重生成此自定义页">⚡ 重生成此页</button>
   <button class="edition-btn hidden" id="mark-reviewed-btn" type="button" title="标记此人工静态页已复核">✅ 标记已复核</button>
+  <button class="edition-btn" id="export-md-btn" type="button" title="导出当前页 Markdown">📥 导出 .md</button>
+  <button class="edition-btn" id="export-zip-btn" type="button" title="导出整库 Wiki ZIP">📦 导出 .zip</button>
   <button class="edition-btn" id="ask-toggle-btn" type="button" title="针对当前页向 AI 提问">💬 问 AI</button>
   <button class="edition-btn" id="ui-edition-toggle" type="button" title="在经典图谱与新版文档双栏阅读之间切换">↩️ 经典图谱</button>
   <div class="${liveClass}" id="live"><span class="live-dot"></span><span id="live-text">${liveStatus}</span></div>

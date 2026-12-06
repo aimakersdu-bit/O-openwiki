@@ -959,6 +959,37 @@ function initAskAiAndSelection(): void {
   const selBtn = document.getElementById("selection-ask-btn");
   const regenBtn = document.getElementById("regen-scoped-btn");
   const reviewBtn = document.getElementById("mark-reviewed-btn");
+  const exportMdBtn = document.getElementById("export-md-btn");
+  const exportZipBtn = document.getElementById("export-zip-btn");
+
+  exportMdBtn?.addEventListener("click", () => {
+    if (!readerId) {
+      toast("请先选择一页文档");
+      return;
+    }
+    const n = byId(readerId);
+    if (!n) return;
+    const blob = new Blob([n.body], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${readerId.split("/").pop() || "page"}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast(`已导出 ${a.download}`);
+  });
+
+  exportZipBtn?.addEventListener("click", () => {
+    if (!wikiTarget) {
+      toast("离线本地模式不支持整库 ZIP 导出");
+      return;
+    }
+    const param =
+      wikiTarget.kind === "project"
+        ? `project_id=${encodeURIComponent(wikiTarget.id)}`
+        : `repo_id=${encodeURIComponent(wikiTarget.id)}`;
+    window.location.href = `/api/repos/export-wiki?${param}`;
+  });
 
   let pendingSelection = "";
   const sessionId = `wiki-ask-${Date.now()}`;
