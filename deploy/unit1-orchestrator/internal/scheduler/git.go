@@ -3,6 +3,7 @@ package scheduler
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -447,6 +448,231 @@ func GitCurrentHead(repoPath string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	return gitOutput(ctx, repoPath, "rev-parse", "HEAD")
+}
+
+// ErrGitRebaseConflict is returned when git pull --rebase encounters a merge/rebase conflict.
+var ErrGitRebaseConflict = errors.New("git rebase conflict")
+
+func stripGitTargetURL(gitURL string, creds GitCredentials) string {
+	targetURL := strings.TrimSpace(gitURL)
+	if _, _, ok := EffectiveGitSecret(creds); ok && creds.OverrideInline && hasURLUserInfo(targetURL) && matchesGitCredsHost(targetURL, creds.Host) {
+		targetURL = stripURLUserInfo(targetURL)
+	}
+	return targetURL
+}
+
+func gitOutputWith(ctx context.Context, dir, targetURL string, creds GitCredentials, args ...string) (string, error) {
+	cmd := buildGitAuthCommand(ctx, dir, targetURL, creds, args...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		msg := strings.TrimSpace(RedactGitSecrets(stderr.String(), creds))
+		if msg == "" {
+			msg = RedactGitSecrets(err.Error(), creds)
+		}
+		return "", fmt.Errorf("%s: %s", strings.Join(args, " "), msg)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// GitPullRebase runs git pull --rebase origin <branch>. If the remote branch does not exist yet
+// (e.g. an empty bare repository), it returns nil. On rebase conflict, it aborts the rebase
+// so the working tree remains clean and returns ErrGitRebaseConflict.
+func GitPullRebase(repoPath, branch string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	creds := ResolveGitCredentials()
+	originURL := syncOriginRemoteURLIfOverridden(ctx, repoPath, creds)
+
+	if branch != "" {
+		heads, err := gitOutputWith(ctx, repoPath, originURL, creds, "ls-remote", "--heads", "origin", branch)
+		if err == nil && strings.TrimSpace(heads) == "" {
+			return nil
+		}
+	}
+
+	args := []string{"pull", "--rebase"}
+	if branch != "" {
+		args = append(args, "origin", branch)
+	}
+	if err := runGitWith(ctx, repoPath, originURL, creds, args...); err != nil {
+		rebaseMerge := filepath.Join(repoPath, ".git", "rebase-merge")
+		rebaseApply := filepath.Join(repoPath, ".git", "rebase-apply")
+		_, errMerge := os.Stat(rebaseMerge)
+		_, errApply := os.Stat(rebaseApply)
+		errLower := strings.ToLower(err.Error())
+		if errMerge == nil || errApply == nil || strings.Contains(errLower, "conflict") || strings.Contains(errLower, "could not apply") {
+			_ = rawRunGit(ctx, repoPath, "rebase", "--abort")
+			return fmt.Errorf("%w: %v", ErrGitRebaseConflict, err)
+		}
+		return err
+	}
+	return nil
+}
+
+// GitCommitAndPush stages all changes, commits with the given author and message,
+// pushes to origin/<branch>, and returns the new HEAD commit SHA.
+// If there are no staged/unstaged changes, it returns the current HEAD SHA without committing.
+func GitCommitAndPush(repoPath, branch, authorName, authorEmail, commitMsg string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	if err := rawRunGit(ctx, repoPath, "add", "-A"); err != nil {
+		return "", fmt.Errorf("git add -A: %w", err)
+	}
+
+	status, err := rawGitOutput(ctx, repoPath, "status", "--porcelain")
+	if err != nil {
+		return "", fmt.Errorf("git status: %w", err)
+	}
+	if strings.TrimSpace(status) == "" {
+		return GitCurrentHead(repoPath)
+	}
+
+	name := strings.TrimSpace(authorName)
+	if name == "" {
+		name = "openwiki-bot"
+	}
+	email := strings.TrimSpace(authorEmail)
+	if email == "" {
+		email = "openwiki@local"
+	}
+	msg := strings.TrimSpace(commitMsg)
+	if msg == "" {
+		msg = "docs: update static knowledge"
+	}
+
+	if err := rawRunGit(ctx, repoPath,
+		"-c", "user.name="+name,
+		"-c", "user.email="+email,
+		"commit", "-m", msg,
+	); err != nil {
+		return "", fmt.Errorf("git commit: %w", err)
+	}
+
+	creds := ResolveGitCredentials()
+	originURL := syncOriginRemoteURLIfOverridden(ctx, repoPath, creds)
+	pushTarget := branch
+	if pushTarget == "" {
+		pushTarget = "HEAD"
+	}
+	if err := runGitWith(ctx, repoPath, originURL, creds, "push", "-u", "origin", pushTarget); err != nil {
+		return "", fmt.Errorf("git push: %w", err)
+	}
+
+	return GitCurrentHead(repoPath)
+}
+
+// EnsureGitRepoInitialized ensures localPath is an initialized git repository pointing at gitURL.
+// If localPath/.git already exists, it syncs the origin remote URL if needed.
+// Otherwise it clones gitURL (branch), falling back to git init -b <branch> + remote add origin
+// when the remote repository is empty (0 commits / remote branch not found).
+func EnsureGitRepoInitialized(gitURL, localPath, branch string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	creds := ResolveGitCredentials()
+	targetURL := stripGitTargetURL(gitURL, creds)
+
+	if _, err := os.Stat(filepath.Join(localPath, ".git")); err == nil {
+		originURL, getErr := rawGitOutput(ctx, localPath, "remote", "get-url", "origin")
+		if getErr != nil {
+			if targetURL != "" {
+				if err := rawRunGit(ctx, localPath, "remote", "add", "origin", targetURL); err != nil {
+					return fmt.Errorf("git remote add origin: %w", err)
+				}
+			}
+		} else if targetURL != "" && originURL != targetURL {
+			if err := rawRunGit(ctx, localPath, "remote", "set-url", "origin", targetURL); err != nil {
+				return fmt.Errorf("git remote set-url origin: %w", err)
+			}
+		}
+		syncOriginRemoteURLIfOverridden(ctx, localPath, creds)
+		return nil
+	}
+
+	if err := os.MkdirAll(filepath.Dir(localPath), 0o755); err != nil {
+		return fmt.Errorf("mkdir parent: %w", err)
+	}
+
+	cloneErr := GitClone(gitURL, localPath, branch)
+	if cloneErr == nil {
+		return nil
+	}
+
+	// Check if remote is empty or lacks the requested branch yet.
+	heads, lsErr := gitOutputWith(ctx, "", targetURL, creds, "ls-remote", "--heads", targetURL)
+	errLower := strings.ToLower(cloneErr.Error())
+	isEmptyRemote := (lsErr == nil && strings.TrimSpace(heads) == "") ||
+		strings.Contains(errLower, "empty repository") ||
+		strings.Contains(errLower, "not found in upstream origin") ||
+		strings.Contains(errLower, "couldn't find remote ref")
+	if !isEmptyRemote {
+		return cloneErr
+	}
+
+	_ = os.RemoveAll(localPath)
+	if err := os.MkdirAll(localPath, 0o755); err != nil {
+		return fmt.Errorf("mkdir localPath: %w", err)
+	}
+	initBranch := strings.TrimSpace(branch)
+	if initBranch == "" {
+		initBranch = "main"
+	}
+	if err := rawRunGit(ctx, localPath, "init", "-b", initBranch); err != nil {
+		return fmt.Errorf("git init: %w", err)
+	}
+	if targetURL != "" {
+		if err := rawRunGit(ctx, localPath, "remote", "add", "origin", targetURL); err != nil {
+			return fmt.Errorf("git remote add origin: %w", err)
+		}
+	}
+	return nil
+}
+
+// GitDiffNameOnly returns the list of file paths changed between fromSHA and toSHA.
+func GitDiffNameOnly(repoPath, fromSHA, toSHA string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	var out string
+	var err error
+	if fromSHA == "" || strings.Trim(fromSHA, "0") == "" {
+		out, err = rawGitOutput(ctx, repoPath, "diff-tree", "--no-commit-id", "--name-only", "-r", toSHA)
+	} else {
+		out, err = rawGitOutput(ctx, repoPath, "diff", "--name-only", fromSHA, toSHA)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("git diff --name-only: %w", err)
+	}
+	var files []string
+	for _, line := range strings.Split(out, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed != "" {
+			files = append(files, trimmed)
+		}
+	}
+	return files, nil
+}
+
+// GitDiffPatch returns the unified diff patch between fromSHA and toSHA.
+func GitDiffPatch(repoPath, fromSHA, toSHA string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	var out string
+	var err error
+	if fromSHA == "" || strings.Trim(fromSHA, "0") == "" {
+		out, err = rawGitOutput(ctx, repoPath, "show", "--format=", "--patch", toSHA)
+	} else {
+		out, err = rawGitOutput(ctx, repoPath, "diff", fromSHA, toSHA)
+	}
+	if err != nil {
+		return "", fmt.Errorf("git diff: %w", err)
+	}
+	return out, nil
 }
 
 // IsGitTrackedFile reports whether relPath (e.g. "openwiki/INSTRUCTIONS.md") is tracked in the Git index.
