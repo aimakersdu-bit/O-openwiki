@@ -24,6 +24,8 @@ CREATE TABLE IF NOT EXISTS repos (
     volume_id           VARCHAR(255) NOT NULL DEFAULT '',
     size_bytes          BIGINT NOT NULL DEFAULT 0,
     custom_instructions MEDIUMTEXT NULL,
+    knowledge_git_url   VARCHAR(512) NOT NULL DEFAULT '',
+    knowledge_branch    VARCHAR(128) NOT NULL DEFAULT 'main',
     created_at          DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at          DATETIME DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

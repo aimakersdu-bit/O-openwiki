@@ -302,6 +302,34 @@ func ComputeWorkspaceDigestHash(
 		_, _ = fmt.Fprintf(h, "doc:%s=%x\n", d.DocPath, sum)
 	}
 
+	gitKnowledgeDir := filepath.Join(wsDir, "_knowledge_git")
+	if info, err := os.Stat(gitKnowledgeDir); err == nil && info.IsDir() {
+		var kFiles []string
+		_ = filepath.WalkDir(gitKnowledgeDir, func(p string, d os.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return nil
+			}
+			if d.IsDir() {
+				if strings.HasPrefix(d.Name(), ".") {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if isStaticKnowledgeAsset(d.Name()) {
+				kFiles = append(kFiles, p)
+			}
+			return nil
+		})
+		sort.Strings(kFiles)
+		for _, kf := range kFiles {
+			rel, _ := filepath.Rel(gitKnowledgeDir, kf)
+			if data, err := os.ReadFile(kf); err == nil {
+				sum := sha256.Sum256(data)
+				_, _ = fmt.Fprintf(h, "gitk:%s=%x\n", filepath.ToSlash(rel), sum)
+			}
+		}
+	}
+
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 

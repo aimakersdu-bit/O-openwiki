@@ -174,8 +174,21 @@
         <!-- Recommender + Existing Custom Pages -->
         <div class="ws-card-box">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-            <strong>✨ 智能推荐专题页 &amp; 已配置列表</strong>
+            <strong>✨ 智能推荐专题页 &amp; 外部知识库 Git 同步</strong>
             <button id="wsRunRecommendBtn" class="ws-btn ws-btn-primary ws-btn-sm">🔍 扫描目录推荐</button>
+          </div>
+          <div style="padding:10px; border:1px solid var(--ws-border); border-radius:8px; margin-bottom:12px; background:var(--ws-bg);">
+            <div style="font-size:12px; font-weight:600; margin-bottom:6px;">🔗 配置存放知识库的 Git 仓库地址（支持同步多篇 .md 与图片）</div>
+            <div style="display:grid; grid-template-columns:1fr 90px auto; gap:6px;">
+              <input id="wsKnowledgeGitUrl" class="ws-input" type="text" placeholder="https://git.example.com/org/docs.git" />
+              <input id="wsKnowledgeGitBranch" class="ws-input" type="text" value="main" placeholder="分支" />
+              <button id="wsSyncKnowledgeGitBtn" class="ws-btn ws-btn-primary ws-btn-sm">🔄 保存并同步</button>
+            </div>
+            <div style="display:flex; align-items:center; gap:8px; margin-top:8px;">
+              <input type="file" id="wsBatchUploadFiles" multiple accept=".md,.markdown,.txt" style="display:none;" />
+              <button id="wsBatchUploadBtn" class="ws-btn ws-btn-sm">📄 批量上传多篇 MD</button>
+              <span style="font-size:11.5px; color:var(--ws-muted);">上传后自动 0-Token 秒级发布至 <code>openwiki/knowledge/</code></span>
+            </div>
           </div>
           <div id="wsRecommendList" style="display:flex; flex-direction:column; gap:8px; margin-bottom:14px;"></div>
           <div

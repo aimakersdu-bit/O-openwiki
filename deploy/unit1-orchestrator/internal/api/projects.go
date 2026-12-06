@@ -797,12 +797,19 @@ func (s *Server) buildDigestProjectWorkspace(
 	opts ProjectBuildOptions,
 ) error {
 	customDocs, _ := database.ListProjectCustomDocs(proj.ID)
+	wsDir := wsMgr.WorkspaceDir(proj)
+	if strings.TrimSpace(proj.KnowledgeGitURL) != "" {
+		appendStep(fmt.Sprintf("[0/4] 同步项目外部 Git 知识仓: %s (%s)...", proj.KnowledgeGitURL, proj.KnowledgeBranch))
+		if gErr := syncKnowledgeGitRepo(proj.KnowledgeGitURL, proj.KnowledgeBranch, filepath.Join(wsDir, "_knowledge_git")); gErr != nil {
+			appendStep(fmt.Sprintf("[warn] Git 知识仓同步失败（继续构建）: %v", gErr))
+		}
+	}
 	appendStep(fmt.Sprintf("[1/4] 准备二级摘要工作区 (digest模式, 共 %d 个子仓, %d 篇静态文档)...", len(repos), len(customDocs)))
 	digestStats, err := wsMgr.PrepareDigestWorkspace(proj, repos, customDocs)
 	if err != nil {
 		return failBuild(fmt.Errorf("prepare digest workspace: %w", err), fmt.Sprintf("摘要工作区准备失败: %v", err))
 	}
-	wsDir := digestStats.WorkspaceDir
+	wsDir = digestStats.WorkspaceDir
 	wikiDir := filepath.Join(wsDir, "openwiki")
 
 	staticProjectDir := ""
@@ -913,6 +920,16 @@ func (s *Server) handleProjectSubroutes(w http.ResponseWriter, r *http.Request) 
 		projectID := parts[0]
 		action := parts[2]
 		s.handleProjectLinksAction(w, r, projectID, action)
+		return
+	}
+	// {id}/custom-docs/batch
+	if len(parts) == 3 && parts[1] == "custom-docs" && parts[2] == "batch" {
+		s.handleProjectCustomDocsBatch(w, r, parts[0])
+		return
+	}
+	// {id}/sync-knowledge
+	if len(parts) == 2 && parts[1] == "sync-knowledge" {
+		s.handleProjectSyncKnowledge(w, r, parts[0])
 		return
 	}
 	// {id}/custom-docs or {id}/custom-docs/{docId}/review
@@ -1066,6 +1083,122 @@ func (s *Server) handleProjectFreshness(w http.ResponseWriter, r *http.Request, 
 		"project_id":                projectID,
 		"latest_member_code_update": latestMemberCodeUpdate,
 		"docs":                      reports,
+	})
+}
+
+func syncKnowledgeGitRepo(gitURL, branch, targetDir string) error {
+	gitURL = strings.TrimSpace(gitURL)
+	if gitURL == "" {
+		return nil
+	}
+	branch = strings.TrimSpace(branch)
+	if branch == "" {
+		branch = "main"
+	}
+	markerPath := filepath.Join(targetDir, ".knowledge_git_url")
+	if prevBytes, err := os.ReadFile(markerPath); err == nil && strings.TrimSpace(string(prevBytes)) != gitURL {
+		_ = os.RemoveAll(targetDir)
+	}
+	if _, err := os.Stat(filepath.Join(targetDir, ".git")); err == nil {
+		return scheduler.GitPull(targetDir, branch)
+	}
+	_ = os.MkdirAll(filepath.Dir(targetDir), 0o755)
+	if err := scheduler.GitClone(gitURL, targetDir, branch); err != nil {
+		return err
+	}
+	_ = os.WriteFile(markerPath, []byte(gitURL+"\n"), 0o644)
+	return nil
+}
+
+func (s *Server) handleProjectSyncKnowledge(w http.ResponseWriter, r *http.Request, projectID string) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	proj, ok := s.authorizeProjectAdmin(w, r, projectID)
+	if !ok {
+		return
+	}
+	var req struct {
+		KnowledgeGitURL string `json:"knowledge_git_url"`
+		KnowledgeBranch string `json:"knowledge_branch"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&req)
+	}
+	if strings.TrimSpace(req.KnowledgeGitURL) != "" {
+		proj.KnowledgeGitURL = strings.TrimSpace(req.KnowledgeGitURL)
+		if strings.TrimSpace(req.KnowledgeBranch) != "" {
+			proj.KnowledgeBranch = strings.TrimSpace(req.KnowledgeBranch)
+		} else if proj.KnowledgeBranch == "" {
+			proj.KnowledgeBranch = "main"
+		}
+		_ = db.UpdateProject(proj)
+	}
+	if strings.TrimSpace(proj.KnowledgeGitURL) == "" {
+		http.Error(w, `{"error":"knowledge_git_url is required"}`, http.StatusBadRequest)
+		return
+	}
+	wsMgr := project.NewWorkspaceManager(s.config.ProjectsBaseDir)
+	wsDir := wsMgr.WorkspaceDir(proj)
+	if err := syncKnowledgeGitRepo(proj.KnowledgeGitURL, proj.KnowledgeBranch, filepath.Join(wsDir, "_knowledge_git")); err != nil {
+		http.Error(w, fmt.Sprintf(`{"error":"git sync failed: %v"}`, err), http.StatusBadGateway)
+		return
+	}
+	if err := s.BuildProjectWorkspaceWithOptions(proj.ID, ProjectBuildOptions{KnowledgeOnly: true}); err != nil {
+		http.Error(w, fmt.Sprintf(`{"error":"knowledge refresh failed: %v"}`, err), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status":            "synced",
+		"knowledge_git_url": proj.KnowledgeGitURL,
+		"knowledge_branch":  proj.KnowledgeBranch,
+	})
+}
+
+func (s *Server) handleProjectCustomDocsBatch(w http.ResponseWriter, r *http.Request, projectID string) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	proj, ok := s.authorizeProjectAdmin(w, r, projectID)
+	if !ok {
+		return
+	}
+	var req struct {
+		Docs []db.ProjectCustomDoc `json:"docs"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, `{"error":"invalid json"}`, http.StatusBadRequest)
+		return
+	}
+	if len(req.Docs) == 0 {
+		http.Error(w, `{"error":"docs array is empty"}`, http.StatusBadRequest)
+		return
+	}
+	database := s.getDB()
+	user := GetAuthContext(r).User
+	savedCount := 0
+	for i := range req.Docs {
+		d := req.Docs[i]
+		d.ProjectID = projectID
+		if d.UpdatedBy == "" {
+			d.UpdatedBy = user
+		}
+		if err := database.UpsertProjectCustomDoc(&d); err != nil {
+			http.Error(w, fmt.Sprintf(`{"error":"invalid doc %q: %v"}`, d.DocPath, err), http.StatusBadRequest)
+			return
+		}
+		savedCount++
+	}
+	go func(pid string) {
+		_ = s.BuildProjectWorkspaceWithOptions(pid, ProjectBuildOptions{KnowledgeOnly: true})
+	}(proj.ID)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status":      "saved",
+		"saved_count": savedCount,
 	})
 }
 

@@ -1216,6 +1216,14 @@ credit-audit,信贷风控审批,https://github.com/bank/credit-audit.git,master,
           <p style="color:var(--text-secondary); font-size:0.875rem; margin-bottom:0.75rem;">
             人工权威文档写入 <code>openwiki/knowledge/</code>，受引擎级 AI 只读红线保护（<code>--init</code> 不丢失），保存即走 0-Token 秒级发布。
           </p>
+          <div style="padding:0.65rem; border:1px solid var(--border-color); border-radius:8px; margin-bottom:0.75rem; background:var(--bg-secondary);">
+            <div style="font-weight:600; font-size:0.82rem; margin-bottom:0.35rem;">🔗 关联外部知识库 Git 仓（整仓拉取多篇 .md 与图片）</div>
+            <div style="display:grid; grid-template-columns:1fr 110px auto; gap:0.45rem;">
+              <input type="text" id="cwHumanGitUrl" placeholder="https://git.example.com/org/repo-docs.git" style="padding:0.4rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-primary); color:var(--text-primary);">
+              <input type="text" id="cwHumanGitBranch" value="main" placeholder="分支" style="padding:0.4rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-primary); color:var(--text-primary);">
+              <button type="button" id="cwSyncKnowledgeGitBtn" class="btn btn-primary btn-sm">🔄 保存并同步</button>
+            </div>
+          </div>
           <div style="display:grid; grid-template-columns:1fr 1fr 120px 100px; gap:0.5rem; margin-bottom:0.5rem;">
             <input type="text" id="cwHumanPathInput" placeholder="相对路径，如 ops/runbook.md"
               style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
@@ -1228,7 +1236,11 @@ credit-audit,信贷风控审批,https://github.com/bank/credit-audit.git,master,
           </div>
           <textarea id="cwHumanContentInput" rows="6" placeholder="# 标题&#10;&#10;在此编写 Markdown 正文..."
             style="width:100%; padding:0.5rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary); font-family:monospace;"></textarea>
-          <div style="display:flex; justify-content:flex-end; margin:0.5rem 0 1rem;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin:0.5rem 0 1rem; flex-wrap:wrap;">
+            <div style="display:flex; gap:0.4rem;">
+              <input type="file" id="cwHumanBatchFiles" multiple accept=".md,.markdown,.txt" style="display:none;">
+              <button type="button" id="cwHumanBatchBtn" class="btn btn-secondary btn-sm">📄 批量上传多篇 MD</button>
+            </div>
             <button type="button" id="addCwHumanPageBtn" class="btn btn-primary btn-sm">💾 保存人工静态页</button>
           </div>
           <div id="cwHumanPagesList"></div>
@@ -1266,6 +1278,14 @@ credit-audit,信贷风控审批,https://github.com/bank/credit-audit.git,master,
       </div>
       <div class="modal-body">
         <div id="projKnowledgeAlert" class="alert" style="display:none; margin-bottom:0.75rem;"></div>
+        <div style="padding:0.75rem; border:1px solid var(--border-color); border-radius:8px; margin-bottom:0.85rem; background:var(--bg-secondary);">
+          <div style="font-weight:600; font-size:0.85rem; margin-bottom:0.4rem;">🔗 外部知识库 Git 仓同步（支持多篇 .md 与图片整仓拉取）</div>
+          <div style="display:grid; grid-template-columns:1fr 120px auto; gap:0.5rem; align-items:center;">
+            <input type="text" id="pkGitUrlInput" placeholder="https://git.example.com/org/project-knowledge.git" style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-primary); color:var(--text-primary);">
+            <input type="text" id="pkGitBranchInput" value="main" placeholder="分支" style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-primary); color:var(--text-primary);">
+            <button type="button" id="pkSyncGitBtn" class="btn btn-primary btn-sm">🔄 保存并同步知识仓</button>
+          </div>
+        </div>
         <div style="display:grid; grid-template-columns:1fr 1fr 120px 100px; gap:0.5rem; margin-bottom:0.5rem;">
           <input type="text" id="pkDocPath" placeholder="相对路径，如 domain-glossary.md"
             style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
@@ -1279,8 +1299,14 @@ credit-audit,信贷风控审批,https://github.com/bank/credit-audit.git,master,
         <textarea id="pkDocContent" rows="5"
           placeholder="# 业务术语表 / 架构规范&#10;&#10;保存后自动写入 openwiki/knowledge/ 并走 0-Token 秒级发布..."
           style="width:100%; padding:0.5rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary); font-family:monospace;"></textarea>
-        <div style="display:flex; justify-content:flex-end; margin:0.5rem 0 1rem;">
-          <button type="button" id="saveProjKnowledgeBtn" class="btn btn-primary btn-sm">💾 保存并 0-Token 发布</button>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin:0.5rem 0 1rem; flex-wrap:wrap;">
+          <div style="display:flex; gap:0.4rem; align-items:center;">
+            <input type="file" id="pkBatchFilesInput" multiple accept=".md,.markdown,.txt" style="display:none;">
+            <input type="file" id="pkBatchDirInput" webkitdirectory directory multiple style="display:none;">
+            <button type="button" id="pkBatchFilesBtn" class="btn btn-secondary btn-sm">📄 批量选择多篇 MD</button>
+            <button type="button" id="pkBatchDirBtn" class="btn btn-secondary btn-sm">📁 上传整个文件夹</button>
+          </div>
+          <button type="button" id="saveProjKnowledgeBtn" class="btn btn-primary btn-sm">💾 保存单篇并 0-Token 发布</button>
         </div>
         <div id="projKnowledgeList"></div>
       </div>

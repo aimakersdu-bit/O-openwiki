@@ -2895,6 +2895,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
       }
       await renderCustomWikiPages(repoId);
+      const kg = await API.getRepoKnowledgeGit(repoId).catch(() => null);
+      const gitUrlEl = document.getElementById('cwHumanGitUrl');
+      const gitBranchEl = document.getElementById('cwHumanGitBranch');
+      if (gitUrlEl) gitUrlEl.value = (kg && kg.knowledge_git_url) || '';
+      if (gitBranchEl) gitBranchEl.value = (kg && kg.knowledge_branch) || 'main';
     } catch (err) {
       showCustomWikiAlert(err.message, 'error');
     }
@@ -3005,6 +3010,53 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
+  const cwSyncGitBtn = document.getElementById('cwSyncKnowledgeGitBtn');
+  if (cwSyncGitBtn) {
+    cwSyncGitBtn.addEventListener('click', async () => {
+      if (!currentCustomWikiRepoId) return;
+      const url = document.getElementById('cwHumanGitUrl')?.value.trim() || '';
+      const branch = document.getElementById('cwHumanGitBranch')?.value.trim() || 'main';
+      try {
+        cwSyncGitBtn.disabled = true;
+        const res = await API.syncRepoKnowledgeGit(currentCustomWikiRepoId, url, branch);
+        showCustomWikiAlert(url ? `知识库 Git 仓库已同步（共 ${res.synced_files ?? 0} 篇文档，0-Token）！` : '已清空外部知识库 Git 配置。', 'success');
+      } catch (err) {
+        showCustomWikiAlert(err.message, 'error');
+      } finally {
+        cwSyncGitBtn.disabled = false;
+      }
+    });
+  }
+
+  const cwBatchBtn = document.getElementById('cwHumanBatchBtn');
+  const cwBatchFiles = document.getElementById('cwHumanBatchFiles');
+  if (cwBatchBtn && cwBatchFiles) {
+    cwBatchBtn.addEventListener('click', () => { cwBatchFiles.value = ''; cwBatchFiles.click(); });
+    cwBatchFiles.addEventListener('change', async () => {
+      if (!currentCustomWikiRepoId || !cwBatchFiles.files?.length) return;
+      const files = Array.from(cwBatchFiles.files).filter(f => /\.(md|markdown|txt)$/i.test(f.name));
+      if (!files.length) { showCustomWikiAlert('请选择 .md / .markdown / .txt 文件', 'error'); return; }
+      try {
+        const pages = await Promise.all(files.map(async (f) => {
+          const rel = (f.webkitRelativePath || f.name).replace(/^\/+/, '');
+          return {
+            doc_path: `knowledge/${rel}`,
+            title: f.name.replace(/\.(md|markdown|txt)$/i, ''),
+            kind: 'human_static',
+            owner: 'batch-upload',
+            review_cycle_days: 90,
+            static_content: await f.text()
+          };
+        }));
+        const res = await API.batchSaveRepoCustomPages(currentCustomWikiRepoId, pages);
+        showCustomWikiAlert(`批量上传完成：已保存 ${res.saved_count ?? pages.length} 篇静态知识文档！`, 'success');
+        await renderCustomWikiPages(currentCustomWikiRepoId);
+      } catch (err) {
+        showCustomWikiAlert(err.message, 'error');
+      }
+    });
+  }
+
   // Initial load & Polling
   // Plan 3: Project Defaults, Project Knowledge Hub & MCP Token Management
   let currentProjKnowledgeId = '';
@@ -3066,6 +3118,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     currentProjKnowledgeId = projId;
     const titleEl = document.getElementById('projKnowledgeModalTitle');
     if (titleEl) titleEl.textContent = `📚 项目静态知识与保鲜巡检 [${projName || projId}]`;
+    const proj = (typeof cachedProjects !== 'undefined' && Array.isArray(cachedProjects))
+      ? cachedProjects.find(p => p.id === projId)
+      : null;
+    const gitUrlEl = document.getElementById('pkGitUrlInput');
+    const gitBranchEl = document.getElementById('pkGitBranchInput');
+    if (gitUrlEl) gitUrlEl.value = (proj && proj.knowledge_git_url) || '';
+    if (gitBranchEl) gitBranchEl.value = (proj && proj.knowledge_branch) || 'main';
     if (projKnowledgeModal) projKnowledgeModal.style.display = 'flex';
     renderProjectKnowledgeList(projId);
   };
@@ -3096,6 +3155,77 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
       }
     });
+  }
+
+  const pkSyncGitBtn = document.getElementById('pkSyncGitBtn');
+  if (pkSyncGitBtn) {
+    pkSyncGitBtn.addEventListener('click', async () => {
+      if (!currentProjKnowledgeId) return;
+      const alertEl = document.getElementById('projKnowledgeAlert');
+      const url = document.getElementById('pkGitUrlInput')?.value.trim() || '';
+      const branch = document.getElementById('pkGitBranchInput')?.value.trim() || 'main';
+      try {
+        pkSyncGitBtn.disabled = true;
+        const res = await API.syncProjectKnowledgeGit(currentProjKnowledgeId, url, branch);
+        if (alertEl) {
+          alertEl.className = 'alert alert-success';
+          alertEl.textContent = url ? `项目知识库 Git 仓库已同步（${res.synced_files ?? 0} 篇文档已物化，0-Token）！` : '已清空项目知识库 Git 配置。';
+          alertEl.style.display = 'block';
+        }
+        loadAdminProjects();
+      } catch (err) {
+        if (alertEl) {
+          alertEl.className = 'alert alert-error';
+          alertEl.textContent = err.message;
+          alertEl.style.display = 'block';
+        }
+      } finally {
+        pkSyncGitBtn.disabled = false;
+      }
+    });
+  }
+
+  async function handleProjectBatchFiles(fileList) {
+    if (!currentProjKnowledgeId || !fileList?.length) return;
+    const alertEl = document.getElementById('projKnowledgeAlert');
+    const files = Array.from(fileList).filter(f => /\.(md|markdown|txt)$/i.test(f.name));
+    if (!files.length) {
+      if (alertEl) { alertEl.className = 'alert alert-error'; alertEl.textContent = '请选择 .md / .markdown / .txt 文件'; alertEl.style.display = 'block'; }
+      return;
+    }
+    try {
+      const docs = await Promise.all(files.map(async (f) => {
+        const rel = (f.webkitRelativePath || f.name).replace(/^\/+/, '');
+        return {
+          doc_path: `knowledge/${rel}`,
+          title: f.name.replace(/\.(md|markdown|txt)$/i, ''),
+          owner: 'batch-upload',
+          review_cycle_days: 90,
+          content: await f.text()
+        };
+      }));
+      const res = await API.batchSaveProjectCustomDocs(currentProjKnowledgeId, docs);
+      if (alertEl) {
+        alertEl.className = 'alert alert-success';
+        alertEl.textContent = `批量导入成功：已保存并物化 ${res.saved_count ?? docs.length} 篇静态知识文档（0-Token）！`;
+        alertEl.style.display = 'block';
+      }
+      renderProjectKnowledgeList(currentProjKnowledgeId);
+    } catch (err) {
+      if (alertEl) { alertEl.className = 'alert alert-error'; alertEl.textContent = err.message; alertEl.style.display = 'block'; }
+    }
+  }
+  const pkBatchFilesBtn = document.getElementById('pkBatchFilesBtn');
+  const pkBatchFilesInput = document.getElementById('pkBatchFilesInput');
+  if (pkBatchFilesBtn && pkBatchFilesInput) {
+    pkBatchFilesBtn.addEventListener('click', () => { pkBatchFilesInput.value = ''; pkBatchFilesInput.click(); });
+    pkBatchFilesInput.addEventListener('change', () => handleProjectBatchFiles(pkBatchFilesInput.files));
+  }
+  const pkBatchDirBtn = document.getElementById('pkBatchDirBtn');
+  const pkBatchDirInput = document.getElementById('pkBatchDirInput');
+  if (pkBatchDirBtn && pkBatchDirInput) {
+    pkBatchDirBtn.addEventListener('click', () => { pkBatchDirInput.value = ''; pkBatchDirInput.click(); });
+    pkBatchDirInput.addEventListener('change', () => handleProjectBatchFiles(pkBatchDirInput.files));
   }
 
   async function loadProjectDefaultsAndTokens() {

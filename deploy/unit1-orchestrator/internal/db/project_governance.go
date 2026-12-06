@@ -237,3 +237,14 @@ func (db *DB) ListDirtyProjects() ([]Project, error) {
 	return projects, rows.Err()
 }
 
+// UpdateRepoKnowledgeGit updates a repository's external knowledge Git URL and branch.
+func (db *DB) UpdateRepoKnowledgeGit(repoID, gitURL, branch string) error {
+	b := strings.TrimSpace(branch)
+	if b == "" {
+		b = "main"
+	}
+	_, err := db.conn.Exec(`UPDATE repos SET knowledge_git_url = ?, knowledge_branch = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+		strings.TrimSpace(gitURL), b, repoID)
+	return err
+}
+

@@ -452,6 +452,8 @@ func (db *DB) migrate() error {
 		`ALTER TABLE repos ADD COLUMN volume_id VARCHAR(255) NOT NULL DEFAULT ''`,
 		`ALTER TABLE repos ADD COLUMN size_bytes BIGINT NOT NULL DEFAULT 0`,
 		`ALTER TABLE repos ADD COLUMN custom_instructions MEDIUMTEXT NULL`,
+		`ALTER TABLE repos ADD COLUMN knowledge_git_url VARCHAR(512) NOT NULL DEFAULT ''`,
+		`ALTER TABLE repos ADD COLUMN knowledge_branch VARCHAR(128) NOT NULL DEFAULT 'main'`,
 		`ALTER TABLE builds ADD COLUMN build_kind VARCHAR(32) NOT NULL DEFAULT 'incremental'`,
 		`ALTER TABLE builds ADD COLUMN pages_updated INT NOT NULL DEFAULT 0`,
 		`ALTER TABLE builds ADD COLUMN pages_deferred INT NOT NULL DEFAULT 0`,
@@ -629,6 +631,8 @@ type Repo struct {
 	VolumeID           string `json:"volume_id"`           // 所在物理数据盘ID (如 vol1, vol2)
 	SizeBytes          int64  `json:"size_bytes"`          // 仓库实际占用磁盘字节数
 	CustomInstructions string `json:"custom_instructions"` // 仓库级自定义 Wiki 生成规范 (INSTRUCTIONS.md)
+	KnowledgeGitURL    string `json:"knowledge_git_url"`   // 仓库级外部知识库 Git 地址
+	KnowledgeBranch    string `json:"knowledge_branch"`    // 仓库级外部知识库分支
 	CreatedAt          string `json:"created_at"`
 	UpdatedAt          string `json:"updated_at"`
 }
@@ -647,6 +651,7 @@ func (db *DB) ListRepos() ([]Repo, error) {
 		COALESCE(wiki_dir,''), COALESCE(static_dir,''), schedule, status, 
 		COALESCE(tier,'B'), COALESCE(business_domain,''), COALESCE(DATE_FORMAT(last_release_at, '%Y-%m-%d %H:%i:%s'),''),
 		COALESCE(volume_id,''), COALESCE(size_bytes, 0), COALESCE(custom_instructions,''),
+		COALESCE(knowledge_git_url,''), COALESCE(knowledge_branch,'main'),
 		created_at, updated_at FROM repos ORDER BY name`)
 	if err != nil {
 		return nil, err
@@ -660,6 +665,7 @@ func (db *DB) ListRepos() ([]Repo, error) {
 			&r.WikiDir, &r.StaticDir, &r.Schedule, &r.Status,
 			&r.Tier, &r.BusinessDomain, &r.LastReleaseAt,
 			&r.VolumeID, &r.SizeBytes, &r.CustomInstructions,
+			&r.KnowledgeGitURL, &r.KnowledgeBranch,
 			&r.CreatedAt, &r.UpdatedAt); err != nil {
 			return nil, err
 		}
@@ -675,11 +681,13 @@ func (db *DB) GetRepo(id string) (*Repo, error) {
 		COALESCE(wiki_dir,''), COALESCE(static_dir,''), schedule, status, 
 		COALESCE(tier,'B'), COALESCE(business_domain,''), COALESCE(DATE_FORMAT(last_release_at, '%Y-%m-%d %H:%i:%s'),''),
 		COALESCE(volume_id,''), COALESCE(size_bytes, 0), COALESCE(custom_instructions,''),
+		COALESCE(knowledge_git_url,''), COALESCE(knowledge_branch,'main'),
 		created_at, updated_at FROM repos WHERE id = ?`, id).
 		Scan(&r.ID, &r.Name, &r.GitURL, &r.Branch, &r.LocalPath,
 			&r.WikiDir, &r.StaticDir, &r.Schedule, &r.Status,
 			&r.Tier, &r.BusinessDomain, &r.LastReleaseAt,
 			&r.VolumeID, &r.SizeBytes, &r.CustomInstructions,
+			&r.KnowledgeGitURL, &r.KnowledgeBranch,
 			&r.CreatedAt, &r.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -704,11 +712,13 @@ func (db *DB) GetRepoByNameOrID(identifier string) (*Repo, error) {
 		COALESCE(wiki_dir,''), COALESCE(static_dir,''), schedule, status, 
 		COALESCE(tier,'B'), COALESCE(business_domain,''), COALESCE(DATE_FORMAT(last_release_at, '%Y-%m-%d %H:%i:%s'),''),
 		COALESCE(volume_id,''), COALESCE(size_bytes, 0), COALESCE(custom_instructions,''),
+		COALESCE(knowledge_git_url,''), COALESCE(knowledge_branch,'main'),
 		created_at, updated_at FROM repos WHERE name = ? LIMIT 1`, identifier).
 		Scan(&r.ID, &r.Name, &r.GitURL, &r.Branch, &r.LocalPath,
 			&r.WikiDir, &r.StaticDir, &r.Schedule, &r.Status,
 			&r.Tier, &r.BusinessDomain, &r.LastReleaseAt,
 			&r.VolumeID, &r.SizeBytes, &r.CustomInstructions,
+			&r.KnowledgeGitURL, &r.KnowledgeBranch,
 			&r.CreatedAt, &r.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil

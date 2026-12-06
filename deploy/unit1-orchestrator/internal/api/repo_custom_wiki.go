@@ -294,3 +294,133 @@ func (s *Server) handleRepoCustomPageReview(w http.ResponseWriter, r *http.Reque
 	_, _ = w.Write([]byte(`{"status":"reviewed"}`))
 }
 
+// handleRepoKnowledgeGit serves GET/PUT/POST /api/repos/knowledge-git?repo_id=...
+func (s *Server) handleRepoKnowledgeGit(w http.ResponseWriter, r *http.Request) {
+	repoID := strings.TrimSpace(r.URL.Query().Get("repo_id"))
+	repo, ok := s.authorizeRepoAccess(w, r, repoID)
+	if !ok {
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method == http.MethodGet {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"repo_id":           repo.ID,
+			"knowledge_git_url": repo.KnowledgeGitURL,
+			"knowledge_branch":  repo.KnowledgeBranch,
+		})
+		return
+	}
+	if r.Method != http.MethodPut && r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		KnowledgeGitURL string `json:"knowledge_git_url"`
+		KnowledgeBranch string `json:"knowledge_branch"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&req)
+	}
+	gitURL := strings.TrimSpace(req.KnowledgeGitURL)
+	if gitURL == "" {
+		gitURL = strings.TrimSpace(repo.KnowledgeGitURL)
+	}
+	branch := strings.TrimSpace(req.KnowledgeBranch)
+	if branch == "" {
+		branch = strings.TrimSpace(repo.KnowledgeBranch)
+	}
+	if branch == "" {
+		branch = "main"
+	}
+	if gitURL == "" {
+		http.Error(w, `{"error":"knowledge_git_url is required"}`, http.StatusBadRequest)
+		return
+	}
+	if err := s.getDB().UpdateRepoKnowledgeGit(repo.ID, gitURL, branch); err != nil {
+		http.Error(w, fmt.Sprintf(`{"error":"save failed: %v"}`, err), http.StatusInternalServerError)
+		return
+	}
+	if repo.LocalPath == "" {
+		http.Error(w, `{"error":"repository local_path is empty"}`, http.StatusBadRequest)
+		return
+	}
+	gitKnowledgeDir := filepath.Join(repo.LocalPath, "_knowledge_git")
+	if err := syncKnowledgeGitRepo(gitURL, branch, gitKnowledgeDir); err != nil {
+		http.Error(w, fmt.Sprintf(`{"error":"git sync failed: %v"}`, err), http.StatusBadGateway)
+		return
+	}
+	wikiDir := repo.WikiDir
+	if wikiDir == "" {
+		wikiDir = filepath.Join(repo.LocalPath, "openwiki")
+	}
+	count, err := scheduler.IngestKnowledgeDocs(gitKnowledgeDir, filepath.Join(wikiDir, "knowledge", "git-sync"))
+	if err != nil {
+		http.Error(w, fmt.Sprintf(`{"error":"ingest failed: %v"}`, err), http.StatusInternalServerError)
+		return
+	}
+	if s.scheduler != nil && s.scheduler.GetBuilder() != nil {
+		_ = s.scheduler.GetBuilder().BuildRepoWithModeCtx(r.Context(), 0, repo.ID, repo.LocalPath, wikiDir, scheduler.BuildModeKnowledgeOnly)
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status":            "synced",
+		"repo_id":           repo.ID,
+		"knowledge_git_url": gitURL,
+		"knowledge_branch":  branch,
+		"ingested_count":    count,
+	})
+}
+
+// handleRepoCustomPagesBatch serves POST /api/repos/custom-pages/batch?repo_id=...
+func (s *Server) handleRepoCustomPagesBatch(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	repoID := strings.TrimSpace(r.URL.Query().Get("repo_id"))
+	repo, ok := s.authorizeRepoAccess(w, r, repoID)
+	if !ok {
+		return
+	}
+	var req struct {
+		Pages []db.RepoCustomPage `json:"pages"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, `{"error":"invalid json"}`, http.StatusBadRequest)
+		return
+	}
+	if len(req.Pages) == 0 {
+		http.Error(w, `{"error":"pages array is empty"}`, http.StatusBadRequest)
+		return
+	}
+	database := s.getDB()
+	savedCount := 0
+	hasHumanStatic := false
+	for i := range req.Pages {
+		p := req.Pages[i]
+		p.RepoID = repo.ID
+		if strings.TrimSpace(p.Title) == "" {
+			p.Title = filepath.Base(p.DocPath)
+		}
+		if err := database.UpsertRepoCustomPage(&p); err != nil {
+			http.Error(w, fmt.Sprintf(`{"error":"invalid page %q: %v"}`, p.DocPath, err), http.StatusBadRequest)
+			return
+		}
+		if p.Kind == db.CustomPageKindHumanStatic {
+			hasHumanStatic = true
+		}
+		savedCount++
+	}
+	if hasHumanStatic && s.scheduler != nil && s.scheduler.GetBuilder() != nil {
+		wikiDir := repo.WikiDir
+		if wikiDir == "" {
+			wikiDir = filepath.Join(repo.LocalPath, "openwiki")
+		}
+		_ = s.scheduler.GetBuilder().BuildRepoWithModeCtx(r.Context(), 0, repo.ID, repo.LocalPath, wikiDir, scheduler.BuildModeKnowledgeOnly)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status":      "saved",
+		"saved_count": savedCount,
+	})
+}
+

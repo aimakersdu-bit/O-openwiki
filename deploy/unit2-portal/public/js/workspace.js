@@ -554,6 +554,14 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     try {
+      const kg = await API.getRepoKnowledgeGit(repoId);
+      const urlEl = document.getElementById('wsKnowledgeGitUrl');
+      const brEl = document.getElementById('wsKnowledgeGitBranch');
+      if (urlEl) urlEl.value = kg.knowledge_git_url || '';
+      if (brEl) brEl.value = kg.knowledge_branch || 'main';
+    } catch (_) {}
+
+    try {
       const pages = await API.listRepoCustomPages(repoId);
       const listEl = document.getElementById('wsExistingCustomList');
       listEl.innerHTML = pages.length
@@ -605,6 +613,45 @@ document.addEventListener('DOMContentLoaded', () => {
       });
     } catch (err) { showToast(err.message); }
   });
+
+  document.getElementById('wsSyncKnowledgeGitBtn')?.addEventListener('click', async () => {
+    const repoId = document.getElementById('wsPlannerRepoSelect')?.value;
+    if (!repoId) return;
+    const url = document.getElementById('wsKnowledgeGitUrl')?.value.trim() || '';
+    const branch = document.getElementById('wsKnowledgeGitBranch')?.value.trim() || 'main';
+    try {
+      const res = await API.syncRepoKnowledgeGit(repoId, url, branch);
+      showToast(url ? `知识库 Git 已同步（${res.synced_files ?? 0} 篇文档，0-Token）` : '已清空外部知识库 Git 配置');
+    } catch (err) { showToast(err.message); }
+  });
+
+  const wsBatchBtn = document.getElementById('wsBatchUploadBtn');
+  const wsBatchFiles = document.getElementById('wsBatchUploadFiles');
+  if (wsBatchBtn && wsBatchFiles) {
+    wsBatchBtn.addEventListener('click', () => { wsBatchFiles.value = ''; wsBatchFiles.click(); });
+    wsBatchFiles.addEventListener('change', async () => {
+      const repoId = document.getElementById('wsPlannerRepoSelect')?.value;
+      if (!repoId || !wsBatchFiles.files?.length) return;
+      const files = Array.from(wsBatchFiles.files).filter(f => /\.(md|markdown|txt)$/i.test(f.name));
+      if (!files.length) { showToast('请选择 .md / .markdown / .txt 文件'); return; }
+      try {
+        const pages = await Promise.all(files.map(async (f) => {
+          const rel = (f.webkitRelativePath || f.name).replace(/^\/+/, '');
+          return {
+            doc_path: `knowledge/${rel}`,
+            title: f.name.replace(/\.(md|markdown|txt)$/i, ''),
+            kind: 'human_static',
+            owner: 'workspace-batch',
+            review_cycle_days: 90,
+            static_content: await f.text()
+          };
+        }));
+        const res = await API.batchSaveRepoCustomPages(repoId, pages);
+        showToast(`批量导入 ${res.saved_count ?? pages.length} 篇静态知识成功`);
+        loadPlannerRepo(repoId);
+      } catch (err) { showToast(err.message); }
+    });
+  }
 
   // Bootstrap all data
   async function bootstrap() {

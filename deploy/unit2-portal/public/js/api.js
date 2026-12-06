@@ -669,5 +669,51 @@ window.API = {
     return kind === 'project'
       ? `/api/repos/export-wiki?project_id=${encodeURIComponent(id)}`
       : `/api/repos/export-wiki?repo_id=${encodeURIComponent(id)}`;
+  },
+
+  async syncProjectKnowledgeGit(projectId, knowledgeGitUrl, knowledgeBranch = 'main') {
+    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/sync-knowledge`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ knowledge_git_url: knowledgeGitUrl, knowledge_branch: knowledgeBranch })
+    });
+    if (!res.ok) throw new Error(await res.text() || '同步项目知识仓失败 (' + res.status + ')');
+    return await res.json();
+  },
+
+  async batchSaveProjectCustomDocs(projectId, docs) {
+    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/custom-docs/batch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ docs })
+    });
+    if (!res.ok) throw new Error(await res.text() || '批量保存项目静态文档失败 (' + res.status + ')');
+    return await res.json();
+  },
+
+  async getRepoKnowledgeGit(repoId) {
+    const res = await fetch(`/api/repos/knowledge-git?repo_id=${encodeURIComponent(repoId)}`);
+    if (!res.ok) throw new Error('获取仓库知识库 Git 配置失败 (' + res.status + ')');
+    return await res.json();
+  },
+
+  async syncRepoKnowledgeGit(repoId, knowledgeGitUrl, knowledgeBranch = 'main') {
+    const res = await fetch(`/api/repos/knowledge-git?repo_id=${encodeURIComponent(repoId)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ knowledge_git_url: knowledgeGitUrl, knowledge_branch: knowledgeBranch })
+    });
+    if (!res.ok) throw new Error(await res.text() || '同步仓库知识库失败 (' + res.status + ')');
+    return await res.json();
+  },
+
+  async batchSaveRepoCustomPages(repoId, pages) {
+    const res = await fetch(`/api/repos/custom-pages/batch?repo_id=${encodeURIComponent(repoId)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pages })
+    });
+    if (!res.ok) throw new Error(await res.text() || '批量上传自定义页面失败 (' + res.status + ')');
+    return await res.json();
   }
 };

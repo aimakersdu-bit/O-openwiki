@@ -15,6 +15,11 @@ func TestMaterializeStaticKnowledgeAndIntegrity(t *testing.T) {
 	_ = os.MkdirAll(filepath.Join(knowledgeRepoDir, "specs"), 0o755)
 	_ = os.WriteFile(filepath.Join(knowledgeRepoDir, "specs", "risk.md"), []byte("# Risk Rules\n"), 0o644)
 
+	gitKnowledgeDir := filepath.Join(wsDir, "_knowledge_git", "guides")
+	_ = os.MkdirAll(gitKnowledgeDir, 0o755)
+	_ = os.WriteFile(filepath.Join(gitKnowledgeDir, "multi-doc-1.md"), []byte("# Multi Doc 1\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(gitKnowledgeDir, "multi-doc-2.md"), []byte("# Multi Doc 2\n"), 0o644)
+
 	proj := &db.Project{
 		ID:             "p1",
 		Name:           "P1",
@@ -44,6 +49,10 @@ func TestMaterializeStaticKnowledgeAndIntegrity(t *testing.T) {
 	importedPath := filepath.Join(wsDir, "openwiki", "knowledge", "imported", "docs", "specs", "risk.md")
 	if _, err := os.Stat(importedPath); err != nil {
 		t.Fatalf("expected imported knowledge repo doc: %v", err)
+	}
+	gitSyncPath := filepath.Join(wsDir, "openwiki", "knowledge", "git-sync", "guides", "multi-doc-2.md")
+	if _, err := os.Stat(gitSyncPath); err != nil {
+		t.Fatalf("expected git-sync multi-doc-2.md: %v", err)
 	}
 
 	// Path traversal check

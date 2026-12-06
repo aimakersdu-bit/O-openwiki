@@ -89,6 +89,14 @@ func MaterializeProjectStaticKnowledge(
 		}
 	}
 
+	// Copy external GitOps knowledge repository (cloned/pulled into <wsDir>/_knowledge_git)
+	gitKnowledgeDir := filepath.Join(wsDir, "_knowledge_git")
+	if info, err := os.Stat(gitKnowledgeDir); err == nil && info.IsDir() {
+		if err := copyKnowledgeTree(gitKnowledgeDir, "git-sync", writeTracked); err != nil {
+			return nil, fmt.Errorf("copy git-sync knowledge: %w", err)
+		}
+	}
+
 	for _, doc := range customDocs {
 		normPath, err := db.NormalizeProjectDocPath(doc.DocPath)
 		if err != nil {
