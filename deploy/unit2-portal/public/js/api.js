@@ -715,5 +715,143 @@ window.API = {
     });
     if (!res.ok) throw new Error(await res.text() || '批量上传自定义页面失败 (' + res.status + ')');
     return await res.json();
+  },
+
+  // Dual-State Knowledge Governance APIs (Task 7)
+  _buildQuery(params) {
+    const sp = new URLSearchParams();
+    Object.entries(params || {}).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && String(v).trim() !== '') {
+        sp.set(k, String(v).trim());
+      }
+    });
+    const q = sp.toString();
+    return q ? `?${q}` : '';
+  },
+
+  async _parseError(res, fallbackMsg) {
+    const text = await res.text().catch(() => '');
+    if (text) {
+      try {
+        const parsed = JSON.parse(text);
+        if (parsed && parsed.error) return parsed.error;
+      } catch (_) {}
+      return text;
+    }
+    return `${fallbackMsg} (${res.status})`;
+  },
+
+  async getKnowledgeReposConfig() {
+    const res = await fetch('/api/knowledge/repos-config');
+    if (!res.ok) throw new Error(await this._parseError(res, '获取全局知识库配置失败'));
+    return await res.json();
+  },
+
+  async saveKnowledgeReposConfig(payload) {
+    const res = await fetch('/api/knowledge/repos-config', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload || {})
+    });
+    if (!res.ok) throw new Error(await this._parseError(res, '保存全局知识库配置失败'));
+    return await res.json();
+  },
+
+  async testKnowledgeRepoConnection(gitUrl) {
+    const res = await fetch('/api/knowledge/repos-config/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ git_url: gitUrl })
+    });
+    if (!res.ok) throw new Error(await this._parseError(res, '测试知识库 Git 连接失败'));
+    return await res.json();
+  },
+
+  async syncStaticKnowledge() {
+    const res = await fetch('/api/knowledge/static/sync', { method: 'POST' });
+    if (!res.ok) throw new Error(await this._parseError(res, '同步静态知识库失败'));
+    return await res.json();
+  },
+
+  async listStaticKnowledgeDocs(params = {}) {
+    const res = await fetch(`/api/knowledge/static/docs${this._buildQuery(params)}`);
+    if (!res.ok) throw new Error(await this._parseError(res, '获取静态文档列表失败'));
+    return await res.json();
+  },
+
+  async getStaticKnowledgeDoc(scopeType, scopeId, relPath) {
+    let q = '';
+    if (scopeId === undefined && relPath === undefined && scopeType) {
+      q = this._buildQuery({ id: scopeType });
+    } else {
+      q = this._buildQuery({ scope_type: scopeType, scope_id: scopeId, rel_path: relPath });
+    }
+    const res = await fetch(`/api/knowledge/static/doc${q}`);
+    if (!res.ok) throw new Error(await this._parseError(res, '获取静态文档详情失败'));
+    return await res.json();
+  },
+
+  async publishStaticKnowledge(payload) {
+    const res = await fetch('/api/knowledge/static/publish', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload || {})
+    });
+    if (!res.ok) throw new Error(await this._parseError(res, '发布静态知识失败'));
+    return await res.json();
+  },
+
+  async listStaticChangeRequests(params = {}) {
+    const res = await fetch(`/api/knowledge/static/changes${this._buildQuery(params)}`);
+    if (!res.ok) throw new Error(await this._parseError(res, '获取审校队列失败'));
+    return await res.json();
+  },
+
+  async approveStaticChangeRequest(id, comment = '') {
+    const res = await fetch(`/api/knowledge/static/changes/${encodeURIComponent(id)}/approve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ comment })
+    });
+    if (!res.ok) throw new Error(await this._parseError(res, '批准静态变更失败'));
+    return await res.json();
+  },
+
+  async rejectStaticChangeRequest(id, comment = '') {
+    const res = await fetch(`/api/knowledge/static/changes/${encodeURIComponent(id)}/reject`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ comment })
+    });
+    if (!res.ok) throw new Error(await this._parseError(res, '驳回静态变更失败'));
+    return await res.json();
+  },
+
+  async listStaticReviewTasks(params = {}) {
+    const res = await fetch(`/api/knowledge/static/reviews${this._buildQuery(params)}`);
+    if (!res.ok) throw new Error(await this._parseError(res, '获取保鲜复核任务失败'));
+    return await res.json();
+  },
+
+  async confirmStaticReviewTask(id) {
+    const res = await fetch(`/api/knowledge/static/reviews/${encodeURIComponent(id)}/confirm`, {
+      method: 'POST'
+    });
+    if (!res.ok) throw new Error(await this._parseError(res, '确认保鲜失败'));
+    return await res.json();
+  },
+
+  async suggestStaticReviewDraft(id) {
+    const res = await fetch(`/api/knowledge/static/reviews/${encodeURIComponent(id)}/suggest`, {
+      method: 'POST'
+    });
+    if (!res.ok) throw new Error(await this._parseError(res, '生成修订建议草稿失败'));
+    return await res.json();
+  },
+
+  async migrateLegacyStaticKnowledge() {
+    const res = await fetch('/api/knowledge/static/migrate-legacy', { method: 'POST' });
+    if (!res.ok) throw new Error(await this._parseError(res, '迁移历史静态文档失败'));
+    return await res.json();
   }
 };

@@ -3275,15 +3275,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  // Standalone Knowledge Git Settings Tab
-  const kgTypeSel = document.getElementById('kgTargetTypeSelect');
-  const kgIdSel = document.getElementById('kgTargetIdSelect');
-  const kgGitUrl = document.getElementById('kgGitUrlInput');
-  const kgGitBranch = document.getElementById('kgGitBranchInput');
+  // Standalone Global Dual-Repo Knowledge Config Tab
   const kgAlertEl = document.getElementById('kgAlert');
-  const kgDocsListEl = document.getElementById('kgDocsList');
-  let kgReposCache = [];
-  let kgProjectsCache = [];
+  const syncBannerEl = document.getElementById('globalStaticSyncBanner');
+  const staticUrlEl = document.getElementById('globalStaticGitUrl');
+  const staticBranchEl = document.getElementById('globalStaticGitBranch');
+  const staticIntervalEl = document.getElementById('globalStaticSyncInterval');
+  const staticSecretEl = document.getElementById('globalStaticWebhookSecret');
+  const dynamicEnabledEl = document.getElementById('globalDynamicGitEnabled');
+  const dynamicUrlEl = document.getElementById('globalDynamicGitUrl');
+  const dynamicBranchEl = document.getElementById('globalDynamicGitBranch');
 
   function showKgAlert(msg, type = 'success') {
     if (!kgAlertEl) return;
@@ -3292,143 +3293,103 @@ document.addEventListener('DOMContentLoaded', async () => {
     kgAlertEl.style.display = 'block';
   }
 
-  async function loadKgTargetDetail() {
-    const t = kgTypeSel?.value || 'repo';
-    const id = kgIdSel?.value || '';
-    if (!id) return;
-    if (t === 'repo') {
-      try {
-        const kg = await API.getRepoKnowledgeGit(id);
-        if (kgGitUrl) kgGitUrl.value = kg.knowledge_git_url || '';
-        if (kgGitBranch) kgGitBranch.value = kg.knowledge_branch || 'main';
-      } catch (_) {}
-      try {
-        const pages = await API.listRepoCustomPages(id);
-        if (kgDocsListEl) {
-          kgDocsListEl.innerHTML = pages.length
-            ? `<div style="font-weight:600; margin-bottom:0.4rem;">已配置静态/自定义文档 (${pages.length})：</div>` +
-              pages.map(p => `<div style="padding:0.35rem 0.6rem; border:1px solid var(--border-color); border-radius:6px; margin-bottom:0.3rem; display:flex; justify-content:space-between;">
-                <span><strong>${API.escapeHTML(p.title || p.doc_path)}</strong> <code>${API.escapeHTML(p.doc_path)}</code></span>
-                <span class="badge">${API.escapeHTML(p.kind || 'human_static')}</span>
-              </div>`).join('')
-            : '<span style="color:var(--text-secondary);">暂无静态/自定义文档</span>';
-        }
-      } catch (_) {}
-    } else {
-      const proj = kgProjectsCache.find(p => p.id === id);
-      if (kgGitUrl) kgGitUrl.value = (proj && proj.knowledge_git_url) || '';
-      if (kgGitBranch) kgGitBranch.value = (proj && proj.knowledge_branch) || 'main';
-      try {
-        const res = await API.getProjectCustomDocs(id);
-        const docs = res.docs || [];
-        if (kgDocsListEl) {
-          kgDocsListEl.innerHTML = docs.length
-            ? `<div style="font-weight:600; margin-bottom:0.4rem;">已配置项目静态文档 (${docs.length})：</div>` +
-              docs.map(d => `<div style="padding:0.35rem 0.6rem; border:1px solid var(--border-color); border-radius:6px; margin-bottom:0.3rem; display:flex; justify-content:space-between;">
-                <span><strong>${API.escapeHTML(d.title || d.doc_path)}</strong> <code>${API.escapeHTML(d.doc_path)}</code></span>
-                <span class="badge">${API.escapeHTML(d.owner || 'doc')}</span>
-              </div>`).join('')
-            : '<span style="color:var(--text-secondary);">暂无项目静态文档</span>';
-        }
-      } catch (_) {}
+  function renderGlobalSyncBanner(cfg) {
+    if (!syncBannerEl || !cfg) return;
+    const sha = cfg.last_static_head_sha ? `<code>${API.escapeHTML(cfg.last_static_head_sha.slice(0, 12))}</code>` : '暂无';
+    const syncAt = cfg.last_static_sync_at ? API.formatDate(cfg.last_static_sync_at) : '尚未同步';
+    syncBannerEl.innerHTML = `最近静态仓同步：<strong>${syncAt}</strong> · HEAD SHA: ${sha}`;
+  }
+
+  async function loadGlobalKnowledgeConfig() {
+    try {
+      const cfg = await API.getKnowledgeReposConfig();
+      if (staticUrlEl) staticUrlEl.value = cfg.static_git_url || '';
+      if (staticBranchEl) staticBranchEl.value = cfg.static_branch || 'main';
+      if (staticIntervalEl) staticIntervalEl.value = String(cfg.sync_interval_min || 15);
+      if (staticSecretEl) staticSecretEl.value = cfg.webhook_secret || '';
+      if (dynamicEnabledEl) dynamicEnabledEl.checked = Boolean(cfg.dynamic_enabled);
+      if (dynamicUrlEl) dynamicUrlEl.value = cfg.dynamic_git_url || '';
+      if (dynamicBranchEl) dynamicBranchEl.value = cfg.dynamic_branch || 'main';
+      renderGlobalSyncBanner(cfg);
+    } catch (err) {
+      if (syncBannerEl) syncBannerEl.textContent = `加载全局知识库配置失败: ${err.message}`;
     }
   }
 
-  function renderKgTargetOptions() {
-    if (!kgIdSel) return;
-    const t = kgTypeSel?.value || 'repo';
-    const items = t === 'repo' ? kgReposCache : kgProjectsCache;
-    kgIdSel.innerHTML = items.length
-      ? items.map(it => `<option value="${API.escapeHTML(it.id)}">${API.escapeHTML(it.name || it.id)} (${API.escapeHTML(it.id)})</option>`).join('')
-      : '<option value="">暂无可用目标</option>';
-    loadKgTargetDetail();
-  }
-
-  async function refreshKgTargets() {
+  document.getElementById('saveGlobalKnowledgeConfigBtn')?.addEventListener('click', async () => {
+    const btn = document.getElementById('saveGlobalKnowledgeConfigBtn');
+    if (btn) btn.disabled = true;
     try {
-      const [reposRes, projsRes] = await Promise.all([
-        API.getRepos().catch(() => []),
-        API.getProjects().catch(() => [])
-      ]);
-      kgReposCache = Array.isArray(reposRes) ? reposRes : (reposRes.repos || []);
-      kgProjectsCache = Array.isArray(projsRes) ? projsRes : (projsRes.projects || []);
-      renderKgTargetOptions();
-    } catch (_) {}
-  }
-
-  kgTypeSel?.addEventListener('change', renderKgTargetOptions);
-  kgIdSel?.addEventListener('change', loadKgTargetDetail);
-  document.getElementById('kgRefreshTargetsBtn')?.addEventListener('click', refreshKgTargets);
-
-  document.getElementById('kgSyncGitBtn')?.addEventListener('click', async () => {
-    const t = kgTypeSel?.value || 'repo';
-    const id = kgIdSel?.value || '';
-    if (!id) return;
-    const url = kgGitUrl?.value.trim() || '';
-    const branch = kgGitBranch?.value.trim() || 'main';
-    try {
-      if (t === 'repo') {
-        const res = await API.syncRepoKnowledgeGit(id, url, branch);
-        showKgAlert(url ? `单仓 [${id}] 外部知识库已同步（${res.ingested_count ?? res.synced_files ?? 0} 篇文档，0-Token）！` : '已清空知识库 Git 配置。');
-      } else {
-        const res = await API.syncProjectKnowledgeGit(id, url, branch);
-        showKgAlert(url ? `项目 [${id}] 外部知识库已同步（${res.synced_files ?? 0} 篇文档已物化，0-Token）！` : '已清空项目知识库 Git 配置。');
-      }
-      await refreshKgTargets();
-      if (kgIdSel) kgIdSel.value = id;
-      await loadKgTargetDetail();
+      const payload = {
+        static_git_url: staticUrlEl?.value.trim() || '',
+        static_branch: staticBranchEl?.value.trim() || 'main',
+        sync_interval_min: parseInt(staticIntervalEl?.value, 10) || 15,
+        webhook_secret: staticSecretEl?.value.trim() || '',
+        dynamic_enabled: Boolean(dynamicEnabledEl?.checked),
+        dynamic_git_url: dynamicUrlEl?.value.trim() || '',
+        dynamic_branch: dynamicBranchEl?.value.trim() || 'main'
+      };
+      const saved = await API.saveKnowledgeReposConfig(payload);
+      renderGlobalSyncBanner(saved);
+      showKgAlert('全局双态知识库配置已保存！');
     } catch (err) {
       showKgAlert(err.message, 'error');
+    } finally {
+      if (btn) btn.disabled = false;
     }
   });
 
-  async function handleKgBatchUpload(fileList) {
-    const t = kgTypeSel?.value || 'repo';
-    const id = kgIdSel?.value || '';
-    if (!id || !fileList?.length) return;
-    const files = Array.from(fileList).filter(f => /\.(md|markdown|txt)$/i.test(f.name));
-    if (!files.length) { showKgAlert('请选择 .md / .markdown / .txt 文件', 'error'); return; }
+  async function testRepoConn(gitUrl, label) {
+    if (!gitUrl) {
+      showKgAlert(`请先填写${label} Git 地址`, 'error');
+      return;
+    }
     try {
-      if (t === 'repo') {
-        const pages = await Promise.all(files.map(async f => ({
-          doc_path: `knowledge/${(f.webkitRelativePath || f.name).replace(/^\/+/, '')}`,
-          title: f.name.replace(/\.(md|markdown|txt)$/i, ''),
-          kind: 'human_static',
-          owner: 'batch-upload',
-          review_cycle_days: 90,
-          static_content: await f.text()
-        })));
-        const res = await API.batchSaveRepoCustomPages(id, pages);
-        showKgAlert(`单仓批量导入成功：${res.saved_count ?? pages.length} 篇文档！`);
-      } else {
-        const docs = await Promise.all(files.map(async f => ({
-          doc_path: `knowledge/${(f.webkitRelativePath || f.name).replace(/^\/+/, '')}`,
-          title: f.name.replace(/\.(md|markdown|txt)$/i, ''),
-          owner: 'batch-upload',
-          review_cycle_days: 90,
-          content: await f.text()
-        })));
-        const res = await API.batchSaveProjectCustomDocs(id, docs);
-        showKgAlert(`项目批量导入成功：${res.saved_count ?? docs.length} 篇文档！`);
-      }
-      loadKgTargetDetail();
+      const res = await API.testKnowledgeRepoConnection(gitUrl);
+      showKgAlert(`${label}连通性测试成功：${res.message || '连接正常'}`);
     } catch (err) {
-      showKgAlert(err.message, 'error');
+      showKgAlert(`${label}连通性测试失败：${err.message}`, 'error');
     }
   }
-  const kgBatchFilesBtn = document.getElementById('kgBatchFilesBtn');
-  const kgBatchFilesInput = document.getElementById('kgBatchFilesInput');
-  if (kgBatchFilesBtn && kgBatchFilesInput) {
-    kgBatchFilesBtn.addEventListener('click', () => { kgBatchFilesInput.value = ''; kgBatchFilesInput.click(); });
-    kgBatchFilesInput.addEventListener('change', () => handleKgBatchUpload(kgBatchFilesInput.files));
-  }
-  const kgBatchDirBtn = document.getElementById('kgBatchDirBtn');
-  const kgBatchDirInput = document.getElementById('kgBatchDirInput');
-  if (kgBatchDirBtn && kgBatchDirInput) {
-    kgBatchDirBtn.addEventListener('click', () => { kgBatchDirInput.value = ''; kgBatchDirInput.click(); });
-    kgBatchDirInput.addEventListener('change', () => handleKgBatchUpload(kgBatchDirInput.files));
-  }
-  refreshKgTargets();
+
+  document.getElementById('testStaticRepoBtn')?.addEventListener('click', () => {
+    testRepoConn(staticUrlEl?.value.trim() || '', '静态知识库');
+  });
+
+  document.getElementById('testDynamicRepoBtn')?.addEventListener('click', () => {
+    testRepoConn(dynamicUrlEl?.value.trim() || '', '动态知识库');
+  });
+
+  document.getElementById('syncStaticRepoNowBtn')?.addEventListener('click', async () => {
+    const btn = document.getElementById('syncStaticRepoNowBtn');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await API.syncStaticKnowledge();
+      showKgAlert(`静态仓全量同步完成：已索引 ${res.indexed_docs ?? 0} 篇文档！`);
+      await loadGlobalKnowledgeConfig();
+    } catch (err) {
+      showKgAlert(`全量同步失败: ${err.message}`, 'error');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+
+  document.getElementById('migrateLegacyStaticBtn')?.addEventListener('click', async () => {
+    if (!confirm('确定将存量单仓/项目的人工静态文档一键迁移至全局静态知识仓吗？')) return;
+    const btn = document.getElementById('migrateLegacyStaticBtn');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await API.migrateLegacyStaticKnowledge();
+      showKgAlert(`存量静态文档迁移完成：共迁移 ${res.migrated_files ?? res.files_migrated ?? 0} 篇文档！`);
+      await loadGlobalKnowledgeConfig();
+    } catch (err) {
+      showKgAlert(`迁移失败: ${err.message}`, 'error');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+
+  loadGlobalKnowledgeConfig();
 
   refreshBatchStatus();
   loadProjectDefaultsAndTokens();

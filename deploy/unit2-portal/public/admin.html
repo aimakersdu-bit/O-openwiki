@@ -22,7 +22,9 @@
         <li><a href="history.html">💬 问答审计</a></li>
         <li><a href="training-custom-docs.html" target="_blank" title="查看自定义文档规范、实施SOP与ZK实战演示">💡 使用帮助</a></li>
         <li><a href="workspace.html" id="switchToV2Btn" style="color:#60a5fa; font-weight:600;"
-            title="切换至 Plan 5 新版知识工作台（支持 Cmd+K 中文全文检索）">✨ 新版知识工作台</a></li>
+            title="切换至 Plan 5 新版知识工作台（支持 Cmd+K 中文全文检索）">🔵 开发态工作台</a></li>
+        <li><a href="governance.html" style="color:#c4b5fd; font-weight:600;"
+            title="进入维护态工作台：组织静态资产治理、漂移复核与审校队列">🟣 维护态工作台</a></li>
       </ul>
     </div>
     <div id="navbarUser"></div>
@@ -402,48 +404,75 @@
       </div>
     </section>
 
-    <!-- Standalone Tab: External Knowledge Git Repo & Batch Upload -->
+    <!-- Standalone Tab: Global Dual-Repo Knowledge Governance Config -->
     <section class="card" id="knowledgeGitSection" style="margin-top: 1.5rem; border-left: 4px solid #8b5cf6;">
       <div class="dashboard-header" style="flex-wrap: wrap; gap: 0.75rem;">
         <div>
-          <h2>📚 外部知识库 Git 仓库配置与批量导入</h2>
-          <p class="subtitle">独立配置单仓或微服务项目的外部知识库 Git 地址与分支（自动保留子目录同步多篇 .md 与图片），支持多文件/目录 0-Token 秒级批量导入</p>
+          <h2>📚 全局双态知识库 Git 仓库配置</h2>
+          <p class="subtitle">统一配置全局静态权威知识仓（0-Token 治理）与全局动态演化知识仓（AI 自动扫描同步），所有单仓与项目默认继承全局配置</p>
         </div>
-        <button type="button" id="kgRefreshTargetsBtn" class="btn btn-secondary btn-sm">🔄 刷新列表</button>
+        <a href="governance.html" class="btn btn-secondary btn-sm">🟣 打开维护态工作台</a>
       </div>
       <div id="kgAlert" class="alert" style="display:none; margin-top:0.75rem;"></div>
-      <div style="display:grid; grid-template-columns: 180px 1fr; gap:0.75rem; margin-top:1rem;">
-        <div class="form-group">
-          <label for="kgTargetTypeSelect">目标类型</label>
-          <select id="kgTargetTypeSelect" style="width:100%; padding:0.5rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
-            <option value="repo">📦 单仓 (Repo)</option>
-            <option value="project">🏢 多仓项目 (Project)</option>
-          </select>
+      <div id="globalStaticSyncBanner" style="margin-top:0.75rem; padding:0.65rem 0.85rem; border-radius:8px; border:1px solid var(--border-color); background:var(--bg-secondary); font-size:0.85rem; color:var(--text-secondary);">
+        最近静态仓同步：尚未同步
+      </div>
+
+      <!-- Static Knowledge Repo -->
+      <div style="margin-top:1rem; padding:1rem; border:1px solid rgba(139,92,246,0.35); border-radius:8px; background:rgba(139,92,246,0.05);">
+        <h3 style="margin:0 0 0.75rem 0; font-size:1rem; color:#c4b5fd;">🟣 全局静态知识库 (Authoritative Static Hub)</h3>
+        <div style="display:grid; grid-template-columns: 1fr 140px; gap:0.75rem;">
+          <div class="form-group" style="margin-bottom:0;">
+            <label for="globalStaticGitUrl">静态知识库 Git 地址</label>
+            <input type="text" id="globalStaticGitUrl" placeholder="https://git.example.com/org/openwiki-static-knowledge.git" style="width:100%; padding:0.5rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+          </div>
+          <div class="form-group" style="margin-bottom:0;">
+            <label for="globalStaticGitBranch">分支</label>
+            <input type="text" id="globalStaticGitBranch" value="main" placeholder="main" style="width:100%; padding:0.5rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+          </div>
         </div>
-        <div class="form-group">
-          <label for="kgTargetIdSelect">选择仓库 / 项目</label>
-          <select id="kgTargetIdSelect" style="width:100%; padding:0.5rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);"></select>
+        <div style="display:grid; grid-template-columns: 180px 1fr; gap:0.75rem; margin-top:0.75rem;">
+          <div class="form-group" style="margin-bottom:0;">
+            <label for="globalStaticSyncInterval">轮询同步周期 (分钟)</label>
+            <input type="number" id="globalStaticSyncInterval" value="15" min="1" style="width:100%; padding:0.5rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+          </div>
+          <div class="form-group" style="margin-bottom:0;">
+            <label for="globalStaticWebhookSecret">Webhook 密钥 (留空或 *** 保持不变)</label>
+            <input type="password" id="globalStaticWebhookSecret" placeholder="可选，用于验证 Git Webhook 签名" style="width:100%; padding:0.5rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+          </div>
+        </div>
+        <div style="display:flex; gap:0.6rem; flex-wrap:wrap; margin-top:0.9rem;">
+          <button type="button" id="testStaticRepoBtn" class="btn btn-secondary btn-sm">🧪 测试静态仓连通</button>
+          <button type="button" id="syncStaticRepoNowBtn" class="btn btn-secondary btn-sm">🔄 立即全量同步</button>
+          <button type="button" id="migrateLegacyStaticBtn" class="btn btn-secondary btn-sm">📦 一键迁移历史静态文档</button>
         </div>
       </div>
-      <div style="display:grid; grid-template-columns: 1fr 140px auto; gap:0.75rem; margin-top:0.75rem; align-items:end;">
-        <div class="form-group" style="margin-bottom:0;">
-          <label for="kgGitUrlInput">知识库 Git 仓库地址 (knowledge_git_url)</label>
-          <input type="text" id="kgGitUrlInput" placeholder="https://git.example.com/org/team-knowledge.git" style="width:100%; padding:0.5rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+
+      <!-- Dynamic Knowledge Repo -->
+      <div style="margin-top:1rem; padding:1rem; border:1px solid rgba(59,130,246,0.35); border-radius:8px; background:rgba(59,130,246,0.05);">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.75rem; flex-wrap:wrap; gap:0.5rem;">
+          <h3 style="margin:0; font-size:1rem; color:#93c5fd;">🔵 全局动态知识库 (Dynamic Evolution Hub)</h3>
+          <label style="display:inline-flex; align-items:center; gap:0.45rem; font-size:0.88rem; cursor:pointer;">
+            <input type="checkbox" id="globalDynamicGitEnabled">
+            <span>启用动态生成 Wiki 自动推送至全局动态仓</span>
+          </label>
         </div>
-        <div class="form-group" style="margin-bottom:0;">
-          <label for="kgGitBranchInput">分支</label>
-          <input type="text" id="kgGitBranchInput" value="main" placeholder="main" style="width:100%; padding:0.5rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+        <div style="display:grid; grid-template-columns: 1fr 140px auto; gap:0.75rem; align-items:end;">
+          <div class="form-group" style="margin-bottom:0;">
+            <label for="globalDynamicGitUrl">动态知识库 Git 地址</label>
+            <input type="text" id="globalDynamicGitUrl" placeholder="https://git.example.com/org/openwiki-dynamic-knowledge.git" style="width:100%; padding:0.5rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+          </div>
+          <div class="form-group" style="margin-bottom:0;">
+            <label for="globalDynamicGitBranch">分支</label>
+            <input type="text" id="globalDynamicGitBranch" value="main" placeholder="main" style="width:100%; padding:0.5rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
+          </div>
+          <button type="button" id="testDynamicRepoBtn" class="btn btn-secondary btn-sm">🧪 测试动态仓连通</button>
         </div>
-        <button type="button" id="kgSyncGitBtn" class="btn btn-primary">🔄 保存并同步知识库 (0-Token)</button>
       </div>
-      <div style="margin-top:1rem; padding-top:1rem; border-top:1px solid var(--border-color); display:flex; align-items:center; gap:0.75rem; flex-wrap:wrap;">
-        <input type="file" id="kgBatchFilesInput" multiple accept=".md,.markdown,.txt" style="display:none;">
-        <input type="file" id="kgBatchDirInput" webkitdirectory directory multiple style="display:none;">
-        <button type="button" id="kgBatchFilesBtn" class="btn btn-secondary btn-sm">📄 批量选择多篇 .md 上传</button>
-        <button type="button" id="kgBatchDirBtn" class="btn btn-secondary btn-sm">📁 选择本地知识库目录上传</button>
-        <span style="font-size:0.85rem; color:var(--text-secondary);">支持保留相对目录结构批量导入至 <code>openwiki/knowledge/</code>，0-Token 秒级发布</span>
+
+      <div style="display:flex; justify-content:flex-end; margin-top:1rem;">
+        <button type="button" id="saveGlobalKnowledgeConfigBtn" class="btn btn-primary">💾 保存全局配置</button>
       </div>
-      <div id="kgDocsList" style="margin-top:1rem; font-size:0.85rem;"></div>
     </section>
 
     <!-- Super Admin Section 1: LLM Quota & Dynamic Rate Limit Settings -->
@@ -1260,14 +1289,17 @@ credit-audit,信贷风控审批,https://github.com/bank/credit-audit.git,master,
           <p style="color:var(--text-secondary); font-size:0.875rem; margin-bottom:0.75rem;">
             人工权威文档写入 <code>openwiki/knowledge/</code>，受引擎级 AI 只读红线保护（<code>--init</code> 不丢失），保存即走 0-Token 秒级发布。
           </p>
-          <div style="padding:0.65rem; border:1px solid var(--border-color); border-radius:8px; margin-bottom:0.75rem; background:var(--bg-secondary);">
-            <div style="font-weight:600; font-size:0.82rem; margin-bottom:0.35rem;">🔗 关联外部知识库 Git 仓（整仓拉取多篇 .md 与图片）</div>
-            <div style="display:grid; grid-template-columns:1fr 110px auto; gap:0.45rem;">
-              <input type="text" id="cwHumanGitUrl" placeholder="https://git.example.com/org/repo-docs.git" style="padding:0.4rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-primary); color:var(--text-primary);">
-              <input type="text" id="cwHumanGitBranch" value="main" placeholder="分支" style="padding:0.4rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-primary); color:var(--text-primary);">
-              <button type="button" id="cwSyncKnowledgeGitBtn" class="btn btn-primary btn-sm">🔄 保存并同步</button>
+          <details style="margin-bottom:0.75rem;">
+            <summary style="cursor:pointer; font-size:0.85rem; font-weight:600; color:var(--text-secondary); padding:0.4rem 0;">⚙️ 高级：自定义独立知识库覆盖（默认继承全局共享仓）</summary>
+            <div style="padding:0.65rem; border:1px solid var(--border-color); border-radius:8px; margin-top:0.45rem; background:var(--bg-secondary);">
+              <div style="font-weight:600; font-size:0.82rem; margin-bottom:0.35rem;">🔗 关联外部知识库 Git 仓（整仓拉取多篇 .md 与图片）</div>
+              <div style="display:grid; grid-template-columns:1fr 110px auto; gap:0.45rem;">
+                <input type="text" id="cwHumanGitUrl" placeholder="https://git.example.com/org/repo-docs.git" style="padding:0.4rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-primary); color:var(--text-primary);">
+                <input type="text" id="cwHumanGitBranch" value="main" placeholder="分支" style="padding:0.4rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-primary); color:var(--text-primary);">
+                <button type="button" id="cwSyncKnowledgeGitBtn" class="btn btn-primary btn-sm">🔄 保存并同步</button>
+              </div>
             </div>
-          </div>
+          </details>
           <div style="display:grid; grid-template-columns:1fr 1fr 120px 100px; gap:0.5rem; margin-bottom:0.5rem;">
             <input type="text" id="cwHumanPathInput" placeholder="相对路径，如 ops/runbook.md"
               style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">
@@ -1322,14 +1354,17 @@ credit-audit,信贷风控审批,https://github.com/bank/credit-audit.git,master,
       </div>
       <div class="modal-body">
         <div id="projKnowledgeAlert" class="alert" style="display:none; margin-bottom:0.75rem;"></div>
-        <div style="padding:0.75rem; border:1px solid var(--border-color); border-radius:8px; margin-bottom:0.85rem; background:var(--bg-secondary);">
-          <div style="font-weight:600; font-size:0.85rem; margin-bottom:0.4rem;">🔗 外部知识库 Git 仓同步（支持多篇 .md 与图片整仓拉取）</div>
-          <div style="display:grid; grid-template-columns:1fr 120px auto; gap:0.5rem; align-items:center;">
-            <input type="text" id="pkGitUrlInput" placeholder="https://git.example.com/org/project-knowledge.git" style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-primary); color:var(--text-primary);">
-            <input type="text" id="pkGitBranchInput" value="main" placeholder="分支" style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-primary); color:var(--text-primary);">
-            <button type="button" id="pkSyncGitBtn" class="btn btn-primary btn-sm">🔄 保存并同步知识仓</button>
+        <details style="margin-bottom:0.85rem;">
+          <summary style="cursor:pointer; font-size:0.85rem; font-weight:600; color:var(--text-secondary); padding:0.4rem 0;">⚙️ 高级：自定义独立知识库覆盖（默认继承全局共享仓）</summary>
+          <div style="padding:0.75rem; border:1px solid var(--border-color); border-radius:8px; margin-top:0.45rem; background:var(--bg-secondary);">
+            <div style="font-weight:600; font-size:0.85rem; margin-bottom:0.4rem;">🔗 外部知识库 Git 仓同步（支持多篇 .md 与图片整仓拉取）</div>
+            <div style="display:grid; grid-template-columns:1fr 120px auto; gap:0.5rem; align-items:center;">
+              <input type="text" id="pkGitUrlInput" placeholder="https://git.example.com/org/project-knowledge.git" style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-primary); color:var(--text-primary);">
+              <input type="text" id="pkGitBranchInput" value="main" placeholder="分支" style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-primary); color:var(--text-primary);">
+              <button type="button" id="pkSyncGitBtn" class="btn btn-primary btn-sm">🔄 保存并同步知识仓</button>
+            </div>
           </div>
-        </div>
+        </details>
         <div style="display:grid; grid-template-columns:1fr 1fr 120px 100px; gap:0.5rem; margin-bottom:0.5rem;">
           <input type="text" id="pkDocPath" placeholder="相对路径，如 domain-glossary.md"
             style="padding:0.45rem; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-primary);">

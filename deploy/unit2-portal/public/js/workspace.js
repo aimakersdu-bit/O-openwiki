@@ -127,6 +127,23 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
+  function renderKnowledgeTierBadge(tier) {
+    if (!tier) return '';
+    if (tier === 'static_approved') {
+      return '<span class="ws-pill" style="background:rgba(139,92,246,0.18); color:#c4b5fd; border-color:rgba(139,92,246,0.4);">🟣 静态权威</span>';
+    }
+    if (tier === 'static_needs_review') {
+      return '<span class="ws-pill" style="background:rgba(245,158,11,0.18); color:#fbbf24; border-color:rgba(245,158,11,0.4);">🟣 静态权威 (待复核)</span>';
+    }
+    if (tier === 'static_stale') {
+      return '<span class="ws-pill" style="background:rgba(239,68,68,0.18); color:#f87171; border-color:rgba(239,68,68,0.4);">🟣 静态权威 (已过期)</span>';
+    }
+    if (tier === 'dynamic_auto') {
+      return '<span class="ws-pill" style="background:rgba(59,130,246,0.18); color:#93c5fd; border-color:rgba(59,130,246,0.4);">🔵 动态扫描</span>';
+    }
+    return '';
+  }
+
   function renderPageTree(filter) {
     const treeEl = document.getElementById('wsTreeList');
     if (!treeEl || !currentGraph) return;
@@ -146,7 +163,10 @@ document.addEventListener('DOMContentLoaded', () => {
       html += `<div class="ws-tree-group">${API.escapeHTML(grp)}</div>`;
       items.forEach(n => {
         const active = currentNode && currentNode.id === n.id ? 'active' : '';
-        html += `<button class="ws-tree-item ${active}" data-node-id="${API.escapeHTML(n.id)}" title="${API.escapeHTML(n.id)}">${API.escapeHTML(n.title || n.id)}</button>`;
+        const tierBadge = n.knowledge_tier
+          ? (n.knowledge_tier.startsWith('static_') ? ' <span title="静态权威" style="font-size:10px;">🟣</span>' : ' <span title="动态扫描" style="font-size:10px;">🔵</span>')
+          : '';
+        html += `<button class="ws-tree-item ${active}" data-node-id="${API.escapeHTML(n.id)}" title="${API.escapeHTML(n.id)}">${API.escapeHTML(n.title || n.id)}${tierBadge}</button>`;
       });
     });
     treeEl.innerHTML = html || '<div style="font-size:12px; color:var(--ws-muted);">无匹配页面</div>';
@@ -169,9 +189,10 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('wsDocType').textContent = node.type || 'Reference';
     document.getElementById('wsDocTitle').textContent = node.title || node.id;
 
-    // Provenance pills (.claims sources + owner/reviewedAt)
+    // Provenance pills (.claims sources + owner/reviewedAt + knowledge_tier)
     const pills = [];
-    if (node.id.startsWith('knowledge/')) pills.push('<span class="ws-pill ws-pill-static">🛡️ 人工静态 (AI 只读)</span>');
+    if (node.knowledge_tier) pills.push(renderKnowledgeTierBadge(node.knowledge_tier));
+    else if (node.id.startsWith('knowledge/')) pills.push('<span class="ws-pill ws-pill-static">🛡️ 人工静态 (AI 只读)</span>');
     if (node.owner) pills.push(`<span class="ws-pill">👤 ${API.escapeHTML(node.owner)}</span>`);
     if (node.reviewedAt) pills.push(`<span class="ws-pill">✅ 复核: ${API.escapeHTML(node.reviewedAt)}</span>`);
     (node.sources || []).slice(0, 6).forEach(s => pills.push(`<span class="ws-pill">📄 ${API.escapeHTML(s)}</span>`));
@@ -441,7 +462,10 @@ document.addEventListener('DOMContentLoaded', () => {
       resultsEl.innerHTML = hits.length
         ? hits.map((h, idx) => `
           <div class="ws-item-card ws-search-hit" data-idx="${idx}" style="cursor:pointer;">
-            <div style="font-weight:600; color:var(--ws-primary); font-size:13px;">${API.escapeHTML(h.target_name || h.target_id)}</div>
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+              <span style="font-weight:600; color:var(--ws-primary); font-size:13px;">${API.escapeHTML(h.target_name || h.target_id)}</span>
+              ${renderKnowledgeTierBadge(h.knowledge_tier)}
+            </div>
             <div style="font-size:11px; font-family:monospace; color:var(--ws-muted);">${API.escapeHTML(h.ref || '')}</div>
             <div style="font-size:12px; color:#cbd5e1;">${API.escapeHTML(h.snippet || '')}</div>
           </div>`).join('')
@@ -525,14 +549,14 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('wsHubProjectsBtn').className = 'ws-btn ws-btn-primary ws-btn-sm';
     document.getElementById('wsHubReposBtn').className = 'ws-btn ws-btn-sm';
     renderHubCards();
-    renderWsKgTargets();
+    loadDriftEvolutionTasks();
   });
   document.getElementById('wsHubReposBtn')?.addEventListener('click', () => {
     hubMode = 'repos';
     document.getElementById('wsHubReposBtn').className = 'ws-btn ws-btn-primary ws-btn-sm';
     document.getElementById('wsHubProjectsBtn').className = 'ws-btn ws-btn-sm';
     renderHubCards();
-    renderWsKgTargets();
+    loadDriftEvolutionTasks();
   });
 
   // Surface 3: Scope Inspector & Custom Page Recommender
@@ -655,133 +679,42 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  // Surface 4: Standalone Knowledge Git Config & Batch Upload
-  const wsKgType = document.getElementById('wsKgTargetType');
-  const wsKgId = document.getElementById('wsKgTargetId');
-  const wsKgUrl = document.getElementById('wsKgGitUrl');
-  const wsKgBranch = document.getElementById('wsKgGitBranch');
-  const wsKgStatus = document.getElementById('wsKgStatusText');
-  const wsKgDocs = document.getElementById('wsKgDocsList');
+  // Surface 4: Dynamic Evolution & Drift Linkage
+  const wsDriftSummary = document.getElementById('wsDriftSummary');
+  const wsDriftList = document.getElementById('wsDriftTasksList');
 
-  async function loadWsKgDetail() {
-    const t = wsKgType?.value || 'repo';
-    const id = wsKgId?.value || '';
-    if (!id) return;
-    if (t === 'repo') {
-      try {
-        const kg = await API.getRepoKnowledgeGit(id);
-        if (wsKgUrl) wsKgUrl.value = kg.knowledge_git_url || '';
-        if (wsKgBranch) wsKgBranch.value = kg.knowledge_branch || 'main';
-      } catch (_) {}
-      try {
-        const pages = await API.listRepoCustomPages(id);
-        if (wsKgDocs) {
-          wsKgDocs.innerHTML = pages.length
-            ? pages.map(p => `<div style="display:flex; justify-content:space-between; padding:6px 8px; border:1px solid var(--ws-border); border-radius:6px; font-size:12px;">
-                <span><strong>${API.escapeHTML(p.title || p.doc_path)}</strong> <code>${API.escapeHTML(p.doc_path)}</code></span>
-                <span class="ws-pill">${API.escapeHTML(p.kind || 'human_static')}</span>
-              </div>`).join('')
-            : '<div style="font-size:12px; color:var(--ws-muted);">暂无静态/自定义文档</div>';
-        }
-      } catch (_) {}
-    } else {
-      const proj = allProjects.find(p => p.id === id);
-      if (wsKgUrl) wsKgUrl.value = (proj && proj.knowledge_git_url) || '';
-      if (wsKgBranch) wsKgBranch.value = (proj && proj.knowledge_branch) || 'main';
-      try {
-        const res = await API.getProjectCustomDocs(id);
-        const docs = res.docs || [];
-        if (wsKgDocs) {
-          wsKgDocs.innerHTML = docs.length
-            ? docs.map(d => `<div style="display:flex; justify-content:space-between; padding:6px 8px; border:1px solid var(--ws-border); border-radius:6px; font-size:12px;">
-                <span><strong>${API.escapeHTML(d.title || d.doc_path)}</strong> <code>${API.escapeHTML(d.doc_path)}</code></span>
-                <span class="ws-pill">${API.escapeHTML(d.owner || 'doc')}</span>
-              </div>`).join('')
-            : '<div style="font-size:12px; color:var(--ws-muted);">暂无项目静态文档</div>';
-        }
-      } catch (_) {}
+  async function loadDriftEvolutionTasks() {
+    if (!wsDriftList) return;
+    try {
+      const res = await API.listStaticReviewTasks({ state: 'open' });
+      const tasks = res.reviews || [];
+      if (wsDriftSummary) {
+        wsDriftSummary.textContent = tasks.length
+          ? `当前共有 ${tasks.length} 条待复核静态知识漂移/保鲜任务，请前往维护态工作台进行比对与确认。`
+          : '当前无待处理的静态知识漂移告警，所有静态权威文档均为最新状态。';
+      }
+      wsDriftList.innerHTML = tasks.length
+        ? tasks.slice(0, 20).map(t => `
+          <div class="ws-item-card" style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+            <div>
+              <div style="font-weight:600; font-size:13px;">
+                任务 #${t.id} · <code>${API.escapeHTML(t.doc_id)}</code>
+                <span class="ws-pill" style="margin-left:6px; background:rgba(245,158,11,0.18); color:#fbbf24; border-color:rgba(245,158,11,0.4);">${API.escapeHTML(t.trigger_type || 'needs_review')}</span>
+              </div>
+              <div style="font-size:11.5px; color:var(--ws-muted); margin-top:3px;">
+                触发仓: ${API.escapeHTML(t.trigger_repo_id || '-')} · Commit: <code>${API.escapeHTML((t.trigger_commit || '-').slice(0, 10))}</code> · ${API.formatDate(t.created_at)}
+              </div>
+            </div>
+            <a href="governance.html" class="ws-btn ws-btn-sm" style="border-color:#8b5cf6; color:#ddd6fe;">🟣 去复核</a>
+          </div>
+        `).join('')
+        : '<div style="font-size:12.5px; color:var(--ws-muted);">暂无待复核漂移任务 🎉</div>';
+    } catch (err) {
+      if (wsDriftSummary) wsDriftSummary.textContent = `加载漂移告警失败: ${err.message}`;
     }
   }
 
-  function renderWsKgTargets() {
-    if (!wsKgId) return;
-    const t = wsKgType?.value || 'repo';
-    const items = t === 'repo' ? allRepos : allProjects;
-    wsKgId.innerHTML = items.length
-      ? items.map(it => `<option value="${API.escapeHTML(it.id)}">${API.escapeHTML(it.name || it.id)} (${API.escapeHTML(it.id)})</option>`).join('')
-      : '<option value="">暂无可用目标</option>';
-    loadWsKgDetail();
-  }
-
-  wsKgType?.addEventListener('change', renderWsKgTargets);
-  wsKgId?.addEventListener('change', loadWsKgDetail);
-
-  document.getElementById('wsKgSyncBtn')?.addEventListener('click', async () => {
-    const t = wsKgType?.value || 'repo';
-    const id = wsKgId?.value || '';
-    if (!id) return;
-    const url = wsKgUrl?.value.trim() || '';
-    const branch = wsKgBranch?.value.trim() || 'main';
-    try {
-      if (t === 'repo') {
-        const res = await API.syncRepoKnowledgeGit(id, url, branch);
-        const msg = url ? `已同步 ${res.ingested_count ?? res.synced_files ?? 0} 篇文档（0-Token）` : '已清空配置';
-        if (wsKgStatus) wsKgStatus.textContent = msg;
-        showToast(msg);
-      } else {
-        const res = await API.syncProjectKnowledgeGit(id, url, branch);
-        const msg = url ? `项目已同步 ${res.synced_files ?? 0} 篇文档（0-Token）` : '已清空配置';
-        if (wsKgStatus) wsKgStatus.textContent = msg;
-        showToast(msg);
-      }
-      loadWsKgDetail();
-    } catch (err) { showToast(err.message); }
-  });
-
-  async function handleWsKgBatch(fileList) {
-    const t = wsKgType?.value || 'repo';
-    const id = wsKgId?.value || '';
-    if (!id || !fileList?.length) return;
-    const files = Array.from(fileList).filter(f => /\.(md|markdown|txt)$/i.test(f.name));
-    if (!files.length) { showToast('请选择 .md / .markdown / .txt 文件'); return; }
-    try {
-      if (t === 'repo') {
-        const pages = await Promise.all(files.map(async f => ({
-          doc_path: `knowledge/${(f.webkitRelativePath || f.name).replace(/^\/+/, '')}`,
-          title: f.name.replace(/\.(md|markdown|txt)$/i, ''),
-          kind: 'human_static',
-          owner: 'workspace-batch',
-          review_cycle_days: 90,
-          static_content: await f.text()
-        })));
-        const res = await API.batchSaveRepoCustomPages(id, pages);
-        showToast(`批量导入 ${res.saved_count ?? pages.length} 篇文档成功`);
-      } else {
-        const docs = await Promise.all(files.map(async f => ({
-          doc_path: `knowledge/${(f.webkitRelativePath || f.name).replace(/^\/+/, '')}`,
-          title: f.name.replace(/\.(md|markdown|txt)$/i, ''),
-          owner: 'workspace-batch',
-          review_cycle_days: 90,
-          content: await f.text()
-        })));
-        const res = await API.batchSaveProjectCustomDocs(id, docs);
-        showToast(`项目批量导入 ${res.saved_count ?? docs.length} 篇文档成功`);
-      }
-      loadWsKgDetail();
-    } catch (err) { showToast(err.message); }
-  }
-  const wsKgFilesBtn = document.getElementById('wsKgBatchFilesBtn');
-  const wsKgFilesIn = document.getElementById('wsKgBatchFiles');
-  if (wsKgFilesBtn && wsKgFilesIn) {
-    wsKgFilesBtn.addEventListener('click', () => { wsKgFilesIn.value = ''; wsKgFilesIn.click(); });
-    wsKgFilesIn.addEventListener('change', () => handleWsKgBatch(wsKgFilesIn.files));
-  }
-  const wsKgDirBtn = document.getElementById('wsKgBatchDirBtn');
-  const wsKgDirIn = document.getElementById('wsKgBatchDir');
-  if (wsKgDirBtn && wsKgDirIn) {
-    wsKgDirBtn.addEventListener('click', () => { wsKgDirIn.value = ''; wsKgDirIn.click(); });
-    wsKgDirIn.addEventListener('change', () => handleWsKgBatch(wsKgDirIn.files));
-  }
+  document.getElementById('wsRefreshDriftBtn')?.addEventListener('click', loadDriftEvolutionTasks);
 
   // Bootstrap all data
   async function bootstrap() {
@@ -824,7 +757,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     renderHubCards();
-    renderWsKgTargets();
+    loadDriftEvolutionTasks();
     // Auto-select first ready repo (prefer O-feishu or first completed repo)
     const preferred = allRepos.find(r => r.id === 'O-feishu') || allRepos.find(r => r.task_status === 'completed') || allRepos[0];
     if (preferred) {

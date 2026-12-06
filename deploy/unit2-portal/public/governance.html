@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>维护态工作台 · 静态知识资产治理 - 百信 RepoWiki</title>
+  <link rel="stylesheet" href="css/style.css">
+  <style>
+    .gov-mode-switcher {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+    }
+    .gov-mode-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      padding: 0.42rem 0.85rem;
+      border-radius: 999px;
+      border: 1px solid var(--border-color);
+      background: var(--bg-card);
+      color: var(--text-secondary);
+      text-decoration: none;
+      font-size: 0.85rem;
+      font-weight: 500;
+      transition: all 0.2s;
+    }
+    .gov-mode-pill:hover {
+      border-color: var(--accent-color);
+      color: var(--text-primary);
+    }
+    .gov-mode-pill.active {
+      background: rgba(139, 92, 246, 0.2);
+      border-color: #8b5cf6;
+      color: #ddd6fe;
+      font-weight: 600;
+    }
+    .gov-tabs {
+      display: flex;
+      gap: 0.6rem;
+      border-bottom: 1px solid var(--border-color);
+      padding-bottom: 0.75rem;
+      margin-bottom: 1.25rem;
+      flex-wrap: wrap;
+    }
+    .gov-tab-btn {
+      padding: 0.55rem 1.05rem;
+      border-radius: 8px;
+      border: 1px solid var(--border-color);
+      background: var(--bg-card);
+      color: var(--text-secondary);
+      cursor: pointer;
+      font-size: 0.9rem;
+      font-weight: 500;
+      transition: all 0.2s;
+    }
+    .gov-tab-btn:hover {
+      color: var(--text-primary);
+      border-color: #8b5cf6;
+    }
+    .gov-tab-btn.active {
+      background: #7c3aed;
+      border-color: #7c3aed;
+      color: #ffffff;
+      font-weight: 600;
+    }
+    .gov-tab-panel.hidden {
+      display: none;
+    }
+    .gov-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+      margin-bottom: 1rem;
+      padding: 0.85rem 1rem;
+      background: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: 10px;
+    }
+    .gov-toolbar-group {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      flex-wrap: wrap;
+    }
+    .gov-input, .gov-select, .gov-textarea {
+      padding: 0.48rem 0.68rem;
+      border-radius: 6px;
+      border: 1px solid var(--border-color);
+      background: var(--bg-primary);
+      color: var(--text-primary);
+      font-size: 0.88rem;
+    }
+    .gov-textarea {
+      width: 100%;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      line-height: 1.5;
+      resize: vertical;
+    }
+    .gov-split {
+      display: grid;
+      grid-template-columns: 330px 1fr;
+      gap: 1rem;
+      align-items: start;
+    }
+    .gov-split-equal {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1rem;
+      align-items: start;
+    }
+    @media (max-width: 960px) {
+      .gov-split, .gov-split-equal {
+        grid-template-columns: 1fr;
+      }
+    }
+    .gov-pane {
+      background: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: 10px;
+      padding: 1rem;
+    }
+    .gov-doc-list {
+      display: flex;
+      flex-direction: column;
+      gap: 0.45rem;
+      max-height: 620px;
+      overflow-y: auto;
+    }
+    .gov-doc-item {
+      padding: 0.65rem 0.75rem;
+      border: 1px solid var(--border-color);
+      border-radius: 8px;
+      background: rgba(15, 23, 42, 0.45);
+      cursor: pointer;
+      transition: all 0.15s;
+      text-align: left;
+      width: 100%;
+      color: var(--text-primary);
+    }
+    .gov-doc-item:hover {
+      border-color: #8b5cf6;
+      background: rgba(139, 92, 246, 0.08);
+    }
+    .gov-doc-item.active {
+      border-color: #8b5cf6;
+      background: rgba(139, 92, 246, 0.16);
+    }
+    .gov-status-badge {
+      display: inline-block;
+      padding: 0.12rem 0.5rem;
+      border-radius: 999px;
+      font-size: 0.72rem;
+      font-weight: 600;
+    }
+    .gov-status-approved { background: rgba(16, 185, 129, 0.18); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.35); }
+    .gov-status-needs_review { background: rgba(245, 158, 11, 0.18); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.35); }
+    .gov-status-stale { background: rgba(239, 68, 68, 0.18); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.35); }
+    .gov-status-pending { background: rgba(59, 130, 246, 0.18); color: #60a5fa; border: 1px solid rgba(59, 130, 246, 0.35); }
+    .gov-status-rejected { background: rgba(239, 68, 68, 0.18); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.35); }
+    .gov-status-conflict { background: rgba(245, 158, 11, 0.22); color: #fb923c; border: 1px solid rgba(245, 158, 11, 0.45); }
+    .gov-form-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.75rem;
+      margin-bottom: 0.75rem;
+    }
+    @media (max-width: 720px) {
+      .gov-form-grid { grid-template-columns: 1fr; }
+    }
+    .gov-field label {
+      display: block;
+      font-size: 0.78rem;
+      color: var(--text-secondary);
+      margin-bottom: 0.25rem;
+    }
+    .gov-field input, .gov-field select {
+      width: 100%;
+    }
+    .gov-pre {
+      background: var(--bg-primary);
+      border: 1px solid var(--border-color);
+      border-radius: 8px;
+      padding: 0.85rem;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.82rem;
+      white-space: pre-wrap;
+      word-break: break-word;
+      max-height: 460px;
+      overflow-y: auto;
+      color: #e2e8f0;
+    }
+    .gov-card {
+      background: rgba(15, 23, 42, 0.5);
+      border: 1px solid var(--border-color);
+      border-radius: 8px;
+      padding: 0.9rem;
+      margin-bottom: 0.75rem;
+    }
+  </style>
+</head>
+
+<body>
+  <header class="navbar">
+    <div class="nav-left">
+      <a href="governance.html" class="logo">
+        <span class="logo-icon">🟣</span>
+        <span class="logo-text">百信 RepoWiki <span class="badge" style="border-color:rgba(139,92,246,0.45); color:#c4b5fd; background:rgba(139,92,246,0.16);">维护态</span></span>
+      </a>
+      <nav class="gov-mode-switcher" aria-label="工作台模式切换">
+        <a href="workspace.html" class="gov-mode-pill">🔵 开发态工作台</a>
+        <a href="governance.html" class="gov-mode-pill active">🟣 维护态工作台</a>
+        <a href="admin.html" class="gov-mode-pill">⚙️ 运维管理后台</a>
+      </nav>
+    </div>
+    <div id="navbarUser"></div>
+  </header>
+
+  <main class="container" style="max-width: 1400px;">
+    <div id="govAlert" class="alert" style="display:none; margin-bottom:1rem;"></div>
+
+    <div class="gov-tabs" role="tablist">
+      <button type="button" class="gov-tab-btn active" data-gov-tab="assets">📚 组织资产树与批量导入</button>
+      <button type="button" class="gov-tab-btn" data-gov-tab="reviews">🔥 保鲜与漂移复核台 <span id="govOpenReviewsBadge" class="badge" style="margin-left:4px;">0</span></button>
+      <button type="button" class="gov-tab-btn" data-gov-tab="changes">📋 审校发布队列 <span id="govPendingChangesBadge" class="badge" style="margin-left:4px;">0</span></button>
+    </div>
+
+    <!-- TAB 1: 组织资产树与批量导入 -->
+    <section id="gov-panel-assets" class="gov-tab-panel">
+      <div class="gov-toolbar">
+        <div class="gov-toolbar-group">
+          <label for="govScopeType" style="font-size:0.85rem; color:var(--text-secondary);">作用域:</label>
+          <select id="govScopeType" class="gov-select">
+            <option value="global">🌐 全局共享域 (global)</option>
+            <option value="repo">📦 代码仓库 (repo)</option>
+            <option value="project">🏢 微服务项目 (project)</option>
+          </select>
+          <select id="govScopeTarget" class="gov-select" style="min-width:220px; display:none;"></select>
+          <label for="govStatusFilter" style="font-size:0.85rem; color:var(--text-secondary);">状态:</label>
+          <select id="govStatusFilter" class="gov-select">
+            <option value="all">全部状态</option>
+            <option value="approved">✅ approved (已核准)</option>
+            <option value="needs_review">⚠️ needs_review (待复核)</option>
+            <option value="stale">🔴 stale (已过期)</option>
+          </select>
+          <button type="button" id="govRefreshDocsBtn" class="btn btn-secondary btn-sm">🔄 刷新列表</button>
+        </div>
+        <div class="gov-toolbar-group">
+          <button type="button" id="govNewDocBtn" class="btn btn-secondary btn-sm">➕ 新建文档</button>
+          <button type="button" id="govSyncStaticBtn" class="btn btn-primary btn-sm" style="display:none;">🔄 立即同步静态仓</button>
+        </div>
+      </div>
+
+      <div class="gov-split">
+        <!-- Left Pane: Static Docs List -->
+        <div class="gov-pane">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.75rem;">
+            <strong style="font-size:0.95rem;">📑 静态知识文档列表</strong>
+            <span id="govDocsCount" style="font-size:0.8rem; color:var(--text-secondary);">0 篇</span>
+          </div>
+          <div id="govDocsList" class="gov-doc-list">
+            <div style="font-size:0.85rem; color:var(--text-secondary);">正在加载...</div>
+          </div>
+        </div>
+
+        <!-- Right Pane: Markdown Editor + Batch Upload -->
+        <div class="gov-pane">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.85rem; flex-wrap:wrap; gap:0.5rem;">
+            <strong id="govEditorHeading" style="font-size:1rem;">✏️ 静态知识编辑器 (YAML Frontmatter + Markdown)</strong>
+            <span id="govRoleHint" style="font-size:0.8rem; color:var(--text-secondary);"></span>
+          </div>
+
+          <div class="gov-form-grid">
+            <div class="gov-field">
+              <label for="govRelPath">相对路径 (rel_path) *</label>
+              <input id="govRelPath" class="gov-input" type="text" placeholder="例如: architecture/auth-spec.md">
+            </div>
+            <div class="gov-field">
+              <label for="govTitle">文档标题 (title)</label>
+              <input id="govTitle" class="gov-input" type="text" placeholder="文档标题">
+            </div>
+            <div class="gov-field">
+              <label for="govOwner">责任人 (owner)</label>
+              <input id="govOwner" class="gov-input" type="text" placeholder="责任人账号/团队">
+            </div>
+            <div class="gov-field">
+              <label for="govReviewCycleDays">保鲜周期天数 (review_cycle_days)</label>
+              <input id="govReviewCycleDays" class="gov-input" type="number" min="1" value="90">
+            </div>
+            <div class="gov-field">
+              <label for="govWatchMode">漂移监听模式 (watch_mode)</label>
+              <select id="govWatchMode" class="gov-select">
+                <option value="auto">auto (自动关联监听)</option>
+                <option value="strict">strict (严格路径监听)</option>
+                <option value="manual">manual (仅手动复核)</option>
+                <option value="off">off (关闭漂移触发)</option>
+              </select>
+            </div>
+            <div class="gov-field">
+              <label for="govWatchRepos">监听仓库 (watch_repos，逗号分隔)</label>
+              <input id="govWatchRepos" class="gov-input" type="text" placeholder="例如: org/repo-a, org/repo-b">
+            </div>
+          </div>
+
+          <div class="gov-field" style="margin-bottom:0.75rem;">
+            <label for="govWatchPaths">监听代码路径 Glob (watch_paths，逗号分隔)</label>
+            <input id="govWatchPaths" class="gov-input" type="text" placeholder="例如: internal/auth/**, api/*.yaml" style="width:100%;">
+          </div>
+
+          <div class="gov-field" style="margin-bottom:0.75rem;">
+            <label for="govContent">Markdown 正文 (content)</label>
+            <textarea id="govContent" class="gov-textarea" rows="14" placeholder="# 标题&#10;&#10;在此编写受治理的静态权威知识..."></textarea>
+          </div>
+
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem; padding-top:0.75rem; border-top:1px solid var(--border-color);">
+            <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
+              <input type="file" id="govBatchFilesInput" multiple accept=".md,.markdown,.txt" style="display:none;">
+              <input type="file" id="govBatchDirInput" webkitdirectory directory multiple style="display:none;">
+              <button type="button" id="govBatchFilesBtn" class="btn btn-secondary btn-sm">📄 批量选择多篇 .md</button>
+              <button type="button" id="govBatchDirBtn" class="btn btn-secondary btn-sm">📁 选择目录批量导入</button>
+              <span style="font-size:0.78rem; color:var(--text-secondary);">单文件 ≤ 2MB，单批 ≤ 100 篇</span>
+            </div>
+            <button type="button" id="govPublishBtn" class="btn btn-primary">📨 提交人工审核</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: 保鲜与漂移复核台 -->
+    <section id="gov-panel-reviews" class="gov-tab-panel hidden">
+      <div class="gov-toolbar">
+        <div class="gov-toolbar-group">
+          <strong style="font-size:0.95rem;">🔥 待处理保鲜与漂移复核任务 (open)</strong>
+        </div>
+        <div class="gov-toolbar-group">
+          <button type="button" id="govRefreshReviewsBtn" class="btn btn-secondary btn-sm">🔄 刷新复核队列</button>
+        </div>
+      </div>
+
+      <div class="gov-split">
+        <div class="gov-pane">
+          <div style="font-weight:600; margin-bottom:0.6rem; font-size:0.92rem;">待复核任务列表</div>
+          <div id="govReviewTasksList" class="gov-doc-list">
+            <div style="font-size:0.85rem; color:var(--text-secondary);">正在加载...</div>
+          </div>
+        </div>
+
+        <div class="gov-pane">
+          <div id="govReviewEmpty" style="color:var(--text-secondary); font-size:0.9rem; padding:1.5rem 0;">
+            请从左侧选择一个待复核任务，查看静态权威文档与触发漂移的代码/动态变更对比。
+          </div>
+          <div id="govReviewDetail" style="display:none;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.85rem;">
+              <div>
+                <h3 id="govReviewDocTitle" style="margin:0; font-size:1.05rem;">-</h3>
+                <div id="govReviewMeta" style="font-size:0.8rem; color:var(--text-secondary); margin-top:0.2rem;">-</div>
+              </div>
+              <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+                <button type="button" id="govConfirmFreshBtn" class="btn btn-primary btn-sm">✅ 一键确认保鲜</button>
+                <button type="button" id="govSuggestDraftBtn" class="btn btn-secondary btn-sm">🤖 生成修订建议草稿</button>
+                <button type="button" id="govLoadToEditorBtn" class="btn btn-secondary btn-sm">✏️ 载入编辑器修订</button>
+              </div>
+            </div>
+
+            <div class="gov-split-equal">
+              <div>
+                <div style="font-size:0.82rem; font-weight:600; margin-bottom:0.4rem; color:#c4b5fd;">🟣 静态权威文档原文</div>
+                <pre id="govReviewStaticContent" class="gov-pre"></pre>
+              </div>
+              <div>
+                <div style="font-size:0.82rem; font-weight:600; margin-bottom:0.4rem; color:#60a5fa;">🔵 触发漂移的仓库 / 提交 / Diff 摘要 (≤16KB)</div>
+                <div id="govReviewTriggerInfo" style="font-size:0.8rem; color:var(--text-secondary); margin-bottom:0.4rem;"></div>
+                <pre id="govReviewDiffExcerpt" class="gov-pre"></pre>
+              </div>
+            </div>
+
+            <div id="govReviewSuggestionBox" style="display:none; margin-top:1rem;">
+              <div style="font-size:0.82rem; font-weight:600; margin-bottom:0.35rem; color:#34d399;">🤖 AI / 规则修订建议草稿</div>
+              <pre id="govReviewSuggestionText" class="gov-pre" style="max-height:240px;"></pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: 审校发布队列 -->
+    <section id="gov-panel-changes" class="gov-tab-panel hidden">
+      <div class="gov-toolbar">
+        <div class="gov-toolbar-group">
+          <strong style="font-size:0.95rem;">📋 静态知识变更审校队列</strong>
+          <select id="govChangeStatusFilter" class="gov-select">
+            <option value="pending">⏳ pending (待审校)</option>
+            <option value="approved">✅ approved (已批准入仓)</option>
+            <option value="rejected">❌ rejected (已驳回)</option>
+            <option value="conflict">⚠️ conflict (合并冲突)</option>
+            <option value="">全部状态</option>
+          </select>
+        </div>
+        <div class="gov-toolbar-group">
+          <button type="button" id="govRefreshChangesBtn" class="btn btn-secondary btn-sm">🔄 刷新队列</button>
+        </div>
+      </div>
+
+      <div class="gov-pane">
+        <div id="govChangesList">
+          <div style="font-size:0.85rem; color:var(--text-secondary);">正在加载...</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="js/auth.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/governance.js"></script>
+</body>
+
+</html>
