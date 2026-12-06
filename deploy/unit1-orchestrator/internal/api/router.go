@@ -292,6 +292,7 @@ func (s *Server) routes() {
 	// LLM Quota & Project Defaults Settings API
 	s.mux.HandleFunc("/api/settings/llm-quota", s.handleLLMQuota)
 	s.mux.HandleFunc("/api/settings/project-defaults", s.handleProjectDefaults)
+	s.mux.HandleFunc("/api/mcp/tokens", s.handleMCPTokens)
 
 	// Unified Git Credentials Settings API (Super Admin Only)
 	s.mux.HandleFunc("/api/settings/git-credentials", s.handleGitCredentials)
@@ -923,6 +924,106 @@ func (s *Server) handleStorageVolumes(w http.ResponseWriter, r *http.Request) {
 			"success":    true,
 			"deleted_id": id,
 		})
+
+	default:
+		http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
+	}
+}
+
+func (s *Server) handleMCPTokens(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	authCtx := GetAuthContext(r)
+	if authCtx.Role != "super_admin" && authCtx.Role != "admin" && authCtx.Role != "group_leader" {
+		http.Error(w, `{"error":"forbidden: admin or group_leader required"}`, http.StatusForbidden)
+		return
+	}
+	database := s.getDB()
+	switch r.Method {
+	case http.MethodGet:
+		userFilter := ""
+		if authCtx.Role == "group_leader" {
+			userFilter = authCtx.User
+		}
+		tokens, err := database.ListMCPTokens(userFilter)
+		if err != nil {
+			http.Error(w, fmt.Sprintf(`{"error":"list tokens: %v"}`, err), http.StatusInternalServerError)
+			return
+		}
+		if tokens == nil {
+			tokens = []db.MCPToken{}
+		}
+		json.NewEncoder(w).Encode(map[string]any{"tokens": tokens})
+
+	case http.MethodPost:
+		var req struct {
+			Name              string `json:"name"`
+			Role              string `json:"role"`
+			AuthorizedDomains string `json:"authorized_domains"`
+			ExpiresAt         string `json:"expires_at"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, fmt.Sprintf(`{"error":"invalid json: %v"}`, err), http.StatusBadRequest)
+			return
+		}
+		if strings.TrimSpace(req.Name) == "" {
+			http.Error(w, `{"error":"name is required"}`, http.StatusBadRequest)
+			return
+		}
+		role := strings.TrimSpace(req.Role)
+		if role == "" {
+			role = "viewer"
+		}
+		domains := strings.TrimSpace(req.AuthorizedDomains)
+		if authCtx.Role == "group_leader" {
+			role = "viewer"
+			// Restrict group_leader to their own authorized domains
+			var allowed []string
+			for _, d := range strings.Split(domains, ",") {
+				trimmed := strings.TrimSpace(d)
+				if trimmed != "" && authCtx.IsDomainAuthorized(trimmed) {
+					allowed = append(allowed, trimmed)
+				}
+			}
+			if len(allowed) == 0 {
+				allowed = authCtx.AuthorizedDomains
+			}
+			domains = strings.Join(allowed, ",")
+		}
+		rawToken, hash, prefix, err := db.GenerateMCPToken()
+		if err != nil {
+			http.Error(w, fmt.Sprintf(`{"error":"generate token: %v"}`, err), http.StatusInternalServerError)
+			return
+		}
+		tok := &db.MCPToken{
+			TokenHash:         hash,
+			TokenPrefix:       prefix,
+			Name:              strings.TrimSpace(req.Name),
+			UserID:            authCtx.User,
+			Role:              role,
+			AuthorizedDomains: domains,
+			ExpiresAt:         strings.TrimSpace(req.ExpiresAt),
+		}
+		if err := database.CreateMCPToken(tok); err != nil {
+			http.Error(w, fmt.Sprintf(`{"error":"create token: %v"}`, err), http.StatusInternalServerError)
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{
+			"token":     tok,
+			"raw_token": rawToken,
+		})
+
+	case http.MethodDelete:
+		idStr := strings.TrimSpace(r.URL.Query().Get("id"))
+		id, err := strconv.ParseInt(idStr, 10, 64)
+		if err != nil || id <= 0 {
+			http.Error(w, `{"error":"valid id query param required"}`, http.StatusBadRequest)
+			return
+		}
+		if err := database.RevokeMCPToken(id); err != nil {
+			http.Error(w, fmt.Sprintf(`{"error":"revoke token: %v"}`, err), http.StatusInternalServerError)
+			return
+		}
+		w.Write([]byte(`{"status":"revoked"}`))
 
 	default:
 		http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)

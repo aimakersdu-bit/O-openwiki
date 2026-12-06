@@ -268,6 +268,9 @@ func (s *Server) handleAskRepository(ctx context.Context, session *ClientSession
 		return nil, fmt.Errorf("database project query failed: %w", err)
 	}
 	if targetProj != nil {
+		if !s.authorizeProject(ctx, targetProj) {
+			return mcpErrorResult(fmt.Sprintf("forbidden: not authorized for project '%s'", targetProj.ID)), nil
+		}
 		return s.streamQAWithProgress(ctx, session, sessionID, meta, onStreamToken, func(resolvedSessID string, writer *MCPStreamWriter) error {
 			return s.qaManager.StreamProjectChat(ctx, targetProj, userID, resolvedSessID, question, writer)
 		})
@@ -298,6 +301,9 @@ func (s *Server) handleAskProject(ctx context.Context, session *ClientSession, a
 	}
 	if targetProj == nil {
 		return mcpErrorResult(fmt.Sprintf("microservice project '%s' not found.", projKey)), nil
+	}
+	if !s.authorizeProject(ctx, targetProj) {
+		return mcpErrorResult(fmt.Sprintf("forbidden: not authorized for project '%s'", targetProj.ID)), nil
 	}
 
 	return s.streamQAWithProgress(ctx, session, sessionID, meta, onStreamToken, func(resolvedSessID string, writer *MCPStreamWriter) error {
@@ -350,10 +356,6 @@ func (s *Server) newFederatedRetriever() *project.FederatedRetriever {
 	return project.NewFederatedRetriever("", distDir, configDir)
 }
 
-func (s *Server) isContextAuthorized(ctx context.Context, domain string) bool {
-	return true
-}
-
 func (s *Server) handleSearchProjectWikis(ctx context.Context, args map[string]any) (*CallToolResult, error) {
 	projKey := firstStringArg(args, "project_key", "project_id", "tri_code", "name")
 	query := firstStringArg(args, "query")
@@ -367,7 +369,7 @@ func (s *Server) handleSearchProjectWikis(ctx context.Context, args map[string]a
 	if proj == nil {
 		return mcpErrorResult(fmt.Sprintf("project '%s' not found.", projKey)), nil
 	}
-	if !s.isContextAuthorized(ctx, proj.BusinessDomain) {
+	if !s.authorizeProject(ctx, proj) {
 		return mcpErrorResult(fmt.Sprintf("forbidden: token is not authorized for domain '%s'", proj.BusinessDomain)), nil
 	}
 	anchorRoot, workspaceID, err := s.resolveProjectAnchor(proj)
@@ -412,8 +414,12 @@ func (s *Server) handleReadProjectWikiSection(ctx context.Context, args map[stri
 	if proj == nil {
 		return mcpErrorResult(fmt.Sprintf("project '%s' not found.", projKey)), nil
 	}
-	if !s.isContextAuthorized(ctx, proj.BusinessDomain) {
+	if !s.authorizeProject(ctx, proj) {
 		return mcpErrorResult(fmt.Sprintf("forbidden: token is not authorized for domain '%s'", proj.BusinessDomain)), nil
+	}
+	repos, _ := s.database.GetProjectRepos(proj.ID)
+	if !IsProjectMemberWikiID(proj.ID, repos, wikiID) {
+		return mcpErrorResult(fmt.Sprintf("forbidden: wiki_id '%s' is not a member of project '%s'", wikiID, proj.ID)), nil
 	}
 	anchorRoot, _, err := s.resolveProjectAnchor(proj)
 	if err != nil {
@@ -659,6 +665,9 @@ func (s *Server) handleListRepositories(ctx context.Context) (*CallToolResult, e
 	}
 
 	for _, p := range projects {
+		if !s.authorizeProject(ctx, &p) {
+			continue
+		}
 		latestBuild, _ := s.database.GetLatestBuildSummary(p.ID)
 		taskStatus, lastBuildStatus, ready := isProjectWikiReady(p, latestBuild, staticBaseDir)
 		queryKey := p.ID
@@ -725,6 +734,9 @@ func (s *Server) handleListProjects(ctx context.Context) (*CallToolResult, error
 
 	results := make([]ProjectSummary, 0, len(projects))
 	for _, p := range projects {
+		if !s.authorizeProject(ctx, &p) {
+			continue
+		}
 		latestBuild, _ := s.database.GetLatestBuildSummary(p.ID)
 		taskStatus, lastBuildStatus, ready := isProjectWikiReady(p, latestBuild, staticBaseDir)
 		queryKey := p.ID
@@ -1048,6 +1060,12 @@ func (s *Server) HandleStreamableHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Forbidden: Origin not allowed", http.StatusForbidden)
 		return
 	}
+	caller, ok := s.authenticateHTTPRequest(r, s.mcpAuthRequired())
+	if !ok {
+		http.Error(w, "Unauthorized: valid MCP bearer token or HMAC required", http.StatusUnauthorized)
+		return
+	}
+	r = r.WithContext(WithCallerIdentity(r.Context(), caller))
 
 	sessionID := r.Header.Get("Mcp-Session-Id")
 	if sessionID == "" {
@@ -1208,6 +1226,12 @@ func (s *Server) HandleLegacySSE(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Forbidden: Origin not allowed", http.StatusForbidden)
 		return
 	}
+	caller, ok := s.authenticateHTTPRequest(r, s.mcpAuthRequired())
+	if !ok {
+		http.Error(w, "Unauthorized: valid MCP bearer token or HMAC required", http.StatusUnauthorized)
+		return
+	}
+	r = r.WithContext(WithCallerIdentity(r.Context(), caller))
 
 	sessionID := generateSessionID()
 	session, err := s.sessions.GetOrCreate(sessionID)
@@ -1261,6 +1285,12 @@ func (s *Server) HandleLegacyMessages(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Forbidden: Origin not allowed", http.StatusForbidden)
 		return
 	}
+	caller, ok := s.authenticateHTTPRequest(r, s.mcpAuthRequired())
+	if !ok {
+		http.Error(w, "Unauthorized: valid MCP bearer token or HMAC required", http.StatusUnauthorized)
+		return
+	}
+	r = r.WithContext(WithCallerIdentity(r.Context(), caller))
 
 	sessionID := r.URL.Query().Get("sessionId")
 	if sessionID == "" {
@@ -1288,6 +1318,7 @@ func (s *Server) HandleLegacyMessages(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("Accepted"))
 
 		// Asynchronously execute tool and push events + result to the SSE session
+		asyncCtx := WithCallerIdentity(context.Background(), CallerFromContext(r.Context()))
 		go func() {
 			var params CallToolRequestParams
 			if err := json.Unmarshal(req.Params, &params); err != nil {
@@ -1302,7 +1333,7 @@ func (s *Server) HandleLegacyMessages(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 
-			res, err := s.ExecuteTool(context.Background(), session, params.Name, params.Arguments, params.Meta, nil)
+			res, err := s.ExecuteTool(asyncCtx, session, params.Name, params.Arguments, params.Meta, nil)
 			if err != nil {
 				session.Send(&JSONRPCResponse{
 					JSONRPC: "2.0",

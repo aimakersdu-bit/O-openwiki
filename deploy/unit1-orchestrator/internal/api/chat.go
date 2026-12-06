@@ -59,6 +59,10 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Project not found", http.StatusNotFound)
 			return
 		}
+		if !GetAuthContext(r).AuthorizeProjectRead(proj) {
+			http.Error(w, "Forbidden: not authorized for project "+proj.ID, http.StatusForbidden)
+			return
+		}
 
 		if s.qaManager != nil {
 			if err := s.qaManager.StreamProjectChat(r.Context(), proj, req.UserID, req.SessionID, req.Question, w); err != nil {

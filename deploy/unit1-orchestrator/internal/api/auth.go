@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"net/http"
 	"strings"
+
+	"github.com/openwiki/orchestrator/internal/db"
 )
 
 type contextKey string
@@ -72,6 +74,12 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 			return
 		}
 
+		// When RequireHMAC is enabled, reject unauthenticated external requests except /api/health and /mcp
+		if s.config != nil && s.config.RequireHMAC && !strings.HasPrefix(r.URL.Path, "/api/health") && !strings.HasPrefix(r.URL.Path, "/mcp") {
+			http.Error(w, `{"error":"unauthorized: HMAC identity headers required"}`, http.StatusUnauthorized)
+			return
+		}
+
 		// Direct call without auth headers: default to super_admin for backward compatibility with CLI/tests
 		authCtx := &AuthContext{
 			User: "system",
@@ -80,6 +88,32 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 		ctx := context.WithValue(r.Context(), userContextKey, authCtx)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+// AuthorizeProjectRead checks whether authCtx can read/query a project based on visibility and domain.
+func (ac *AuthContext) AuthorizeProjectRead(proj *db.Project) bool {
+	if proj == nil {
+		return false
+	}
+	vis := strings.ToLower(strings.TrimSpace(proj.Visibility))
+	if vis == "" {
+		vis = "public"
+	}
+	if ac != nil && (ac.Role == "super_admin" || ac.Role == "admin") {
+		return true
+	}
+	if vis == "public" {
+		return true
+	}
+	if ac == nil || vis == "private" {
+		return false
+	}
+	for _, d := range ac.AuthorizedDomains {
+		if strings.EqualFold(strings.TrimSpace(d), strings.TrimSpace(proj.BusinessDomain)) && strings.TrimSpace(proj.BusinessDomain) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // GetAuthContext extracts the AuthContext from request context.

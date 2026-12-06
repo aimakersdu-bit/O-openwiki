@@ -83,6 +83,9 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/portal/users/revoke", s.handleRevokeDomain)
 	s.mux.HandleFunc("/portal/domains", s.handleDomains)
 
+	// Internal Nginx auth_request endpoint for /wiki/projects/<id>/...
+	s.mux.HandleFunc("/portal/internal/project-auth", s.handlePortalProjectAuth)
+
 	// Health check
 	s.mux.HandleFunc("/portal/health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -163,7 +166,93 @@ func (s *Server) routes() {
 
 	if apiProxy != nil {
 		s.mux.Handle("/api/", apiProxy)
+		s.mux.Handle("/qa/", apiProxy)
 	}
+}
+
+func (s *Server) handlePortalProjectAuth(w http.ResponseWriter, r *http.Request) {
+	origURI := strings.TrimSpace(r.Header.Get("X-Original-URI"))
+	if origURI == "" {
+		origURI = strings.TrimSpace(r.URL.Query().Get("uri"))
+	}
+	if !strings.HasPrefix(origURI, "/wiki/projects/") {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	rest := strings.TrimPrefix(origURI, "/wiki/projects/")
+	projectID := strings.SplitN(rest, "/", 2)[0]
+	if projectID == "" {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+
+	user := s.getSessionUser(r)
+	if user != nil && (isSuperAdmin(user.Role) || user.Role == "admin") {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+
+	// Query project metadata from Orchestrator as system super_admin to check visibility & domain
+	if s.config.OrchestratorURL == "" {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, strings.TrimRight(s.config.OrchestratorURL, "/")+"/api/projects", nil)
+	if err != nil {
+		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		return
+	}
+	secret := s.config.HMACSecret
+	if secret == "" {
+		secret = "openwiki-hmac-shared-secret"
+	}
+	SignRequest(req, secret, "portal-auth", "super_admin", nil)
+	resp, err := s.httpClient.Do(req)
+	if err != nil || resp.StatusCode >= 400 {
+		if resp != nil {
+			resp.Body.Close()
+		}
+		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		return
+	}
+	defer resp.Body.Close()
+
+	var projs []struct {
+		ID             string `json:"id"`
+		Visibility     string `json:"visibility"`
+		BusinessDomain string `json:"business_domain"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&projs); err != nil {
+		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		return
+	}
+	for _, p := range projs {
+		if p.ID != projectID {
+			continue
+		}
+		vis := strings.ToLower(strings.TrimSpace(p.Visibility))
+		if vis == "" || vis == "public" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		if user == nil {
+			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if vis == "private" {
+			http.Error(w, "Forbidden", http.StatusForbidden)
+			return
+		}
+		for _, d := range user.AuthorizedDomains {
+			if strings.EqualFold(strings.TrimSpace(d), strings.TrimSpace(p.BusinessDomain)) && strings.TrimSpace(p.BusinessDomain) != "" {
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+		}
+		http.Error(w, "Forbidden", http.StatusForbidden)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
 }
 
 func (s *Server) handleApiGraph(w http.ResponseWriter, r *http.Request) {
