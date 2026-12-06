@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>知识中心工作台 (新版) - 百信 RepoWiki</title>
+  <link rel="stylesheet" href="css/style.css?v=3">
+  <style>
+    .ws-search-panel { background: var(--bg-secondary, #1e293b); border: 1px solid var(--border-color, #334155); border-radius: 10px; padding: 1rem; margin-bottom: 1.25rem; }
+    .ws-search-row { display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; }
+    .ws-search-input { flex: 1; min-width: 240px; padding: 0.6rem 0.9rem; border-radius: 8px; border: 1px solid var(--border-color, #334155); background: var(--bg-primary, #0f172a); color: var(--text-primary, #f8fafc); font-size: 0.92rem; }
+    .ws-hit-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 0.75rem; margin-top: 0.85rem; }
+    .ws-hit-card { display: block; padding: 0.75rem 0.9rem; border-radius: 8px; border: 1px solid var(--border-color, #334155); background: var(--bg-primary, #0f172a); text-decoration: none; color: inherit; transition: border-color .15s; }
+    .ws-hit-card:hover { border-color: var(--primary-color, #3b82f6); }
+    .ws-hit-title { font-weight: 600; font-size: 0.9rem; color: var(--primary-color, #60a5fa); margin-bottom: 0.25rem; }
+    .ws-hit-meta { font-size: 0.75rem; color: var(--text-secondary, #94a3b8); font-family: monospace; margin-bottom: 0.3rem; }
+    .ws-hit-snippet { font-size: 0.8rem; color: var(--text-secondary, #cbd5e1); line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  </style>
+</head>
+<body>
+  <header class="navbar">
+    <div class="nav-left">
+      <a href="workspace.html" class="logo">
+        <span class="logo-icon">⚡</span>
+        <span class="logo-text">百信 RepoWiki <span class="badge">工作台 v2</span></span>
+      </a>
+      <ul class="nav-links">
+        <li><a href="workspace.html" class="active">✨ 知识中心</a></li>
+        <li><a href="index.html" id="switchToClassicBtn" title="切回经典仪表盘">↩️ 切回经典控制台</a></li>
+        <li class="admin-only"><a href="admin.html">⚙️ 运维与构建</a></li>
+      </ul>
+    </div>
+    <div id="navbarUser"></div>
+  </header>
+
+  <main class="container">
+    <div class="dashboard-header" style="flex-wrap: wrap; gap: 0.75rem;">
+      <div>
+        <h2>统一代码知识中心 (Plan 5 新版工作台)</h2>
+        <p class="subtitle">跨仓中文 CJK 全文直搜（<code>⌘K</code>）· 沉浸式双栏阅读器 · 一键导出与作用域体检</p>
+      </div>
+      <div style="display:flex; gap:0.5rem;">
+        <button id="wsRefreshBtn" class="btn btn-secondary btn-sm">🔄 刷新</button>
+      </div>
+    </div>
+
+    <!-- Global Cmd+K CJK Content Search -->
+    <section class="ws-search-panel">
+      <div class="ws-search-row">
+        <input id="wsGlobalSearchInput" class="ws-search-input" type="text" placeholder="⌘K 搜索全平台仓库与微服务文档章节（支持中文词组如“清算对账”与英文符号）..." autocomplete="off" />
+        <span id="wsSearchStatus" style="font-size:0.8rem; color:var(--text-secondary);">输入关键词实时联邦检索</span>
+      </div>
+      <div id="wsSearchResults" class="ws-hit-grid"></div>
+    </section>
+
+    <!-- View Tabs: Repos & Projects -->
+    <div style="display:flex; gap:0.5rem; margin-bottom:1rem;">
+      <button id="wsTabProjects" class="btn btn-sm btn-primary" style="border-radius:20px;">🏢 微服务项目全景</button>
+      <button id="wsTabRepos" class="btn btn-sm btn-secondary" style="border-radius:20px;">📦 独立代码仓库</button>
+    </div>
+
+    <div id="wsCardsGrid" class="repo-grid"></div>
+  </main>
+
+  <script src="js/auth.js?v=20261111a"></script>
+  <script src="js/api.js?v=20261206a"></script>
+  <script src="js/workspace.js?v=20261206a"></script>
+</body>
+</html>
+
